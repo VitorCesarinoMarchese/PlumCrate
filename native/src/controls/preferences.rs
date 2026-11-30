@@ -645,34 +645,75 @@ fn theme_preview(
     let chrome = crate::ui::custom_palette_chrome(palette, &v);
     egui::Frame::new()
         .fill(v.panel_fill)
+        .stroke(egui::Stroke::new(1.0, v.window_stroke.color))
         .corner_radius(12)
-        .inner_margin(20)
+        .inner_margin(16)
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width().min(380.0));
             ui.scope(|ui| {
                 ui.style_mut().visuals = v;
-                ui.label(
-                    RichText::new("Your mods")
-                        .size(25.0)
-                        .strong()
-                        .color(ui.visuals().text_color()),
-                );
-                ui.add_space(16.0);
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(120.0, 36.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 9, chrome.primary);
-                ui.painter().text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "Add mods",
-                    egui::FontId::proportional(14.0),
-                    chrome.primary_text,
-                );
-                ui.add_space(16.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Your mods")
+                            .size(22.0)
+                            .strong()
+                            .color(ui.visuals().text_color()),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(if dark { "Dark version" } else { "Light version" })
+                                .size(12.0)
+                                .color(ui.visuals().weak_text_color()),
+                        );
+                    });
+                });
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    let primary_style = crate::ui::sims_style::primary_pill_style(chrome);
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(114.0, 32.0), egui::Sense::hover());
+                    crate::ui::sims_style::paint_glossy_pill(
+                        ui.painter(),
+                        rect,
+                        primary_style,
+                        false,
+                        false,
+                        false,
+                    );
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "Add mods",
+                        egui::FontId::proportional(13.0),
+                        chrome.primary_text,
+                    );
+                    let sec_style = crate::ui::sims_style::surface_pill_style(ui, false, chrome);
+                    let (sec_rect, _) =
+                        ui.allocate_exact_size(egui::vec2(88.0, 32.0), egui::Sense::hover());
+                    crate::ui::sims_style::paint_glossy_pill(
+                        ui.painter(),
+                        sec_rect,
+                        sec_style,
+                        false,
+                        false,
+                        false,
+                    );
+                    ui.painter().text(
+                        sec_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "Filter",
+                        egui::FontId::proportional(13.0),
+                        sec_style.ink,
+                    );
+                });
+                ui.add_space(10.0);
+                crate::ui::sims_style::section_banner(ui, "Installed mods", Some("1 mod"), chrome);
+                ui.add_space(8.0);
                 egui::Frame::new()
                     .fill(ui.visuals().extreme_bg_color)
+                    .stroke(egui::Stroke::new(1.0, ui.visuals().window_stroke.color))
                     .corner_radius(10)
-                    .inner_margin(16)
+                    .inner_margin(12)
                     .show(ui, |ui| {
                         crate::ui::text_on_fill(ui, ui.visuals().extreme_bg_color);
                         ui.set_min_width(ui.available_width().min(320.0));
@@ -685,12 +726,6 @@ fn theme_preview(
                             RichText::new("Secondary text").color(ui.visuals().weak_text_color()),
                         );
                     });
-                ui.add_space(12.0);
-                ui.label(if dark {
-                    "Dark version"
-                } else {
-                    "Light version"
-                });
             });
         });
 }

@@ -19,17 +19,54 @@ pub fn show_width<T>(
     let style = ctx.style_of(ctx.theme());
     let frame = egui::Frame::popup(&style)
         .fill(style.visuals.extreme_bg_color)
-        .stroke(egui::Stroke::NONE)
-        .corner_radius(12)
-        .inner_margin(24);
+        .stroke(egui::Stroke::new(1.0, style.visuals.window_stroke.color))
+        .corner_radius(14)
+        .inner_margin(20);
     egui::Modal::new(Id::new((id, title)))
         .frame(frame)
         .show(ctx, |ui| {
             crate::ui::text_on_fill(ui, ui.visuals().extreme_bg_color);
-            ui.set_width((ctx.content_rect().width() - 96.0).clamp(240.0, width));
+            let modal_w = (ctx.content_rect().width() - 96.0).clamp(240.0, width);
+            ui.set_width(modal_w);
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-            ui.label(egui::RichText::new(title).size(23.0).strong().color(ui.visuals().text_color()));
-            ui.add_space(12.0);
+            let colors = crate::ui::chrome_colors(ui);
+            ui.allocate_ui_with_layout(
+                egui::vec2(modal_w, 28.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.label(
+                        egui::RichText::new(title)
+                            .size(20.0)
+                            .strong()
+                            .color(ui.visuals().text_color()),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let close_style =
+                            crate::ui::sims_style::surface_pill_style(ui, false, colors);
+                        let close_btn = crate::ui::sims_style::glossy_pill_button(
+                            ui,
+                            Some(crate::ui::Icon::Clear),
+                            "",
+                            26.0,
+                            close_style,
+                        )
+                        .on_hover_text("Close");
+                        close_btn.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::WidgetType::Button,
+                                ui.is_enabled(),
+                                "Close dialog",
+                            )
+                        });
+                        if close_btn.clicked() {
+                            ui.close();
+                        }
+                    });
+                },
+            );
+            ui.add_space(4.0);
+            ui.separator();
+            ui.add_space(6.0);
             content(ui)
         })
 }
@@ -39,34 +76,81 @@ pub fn body_height(ctx: &Context) -> f32 {
 }
 
 pub fn actions(ui: &mut Ui, label: &str, enabled: bool) -> (Response, Response) {
-    ui.add_space(16.0);
-    ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), 36.0),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
-            let selection = ui.visuals().selection;
-            let approve = ui.add_enabled(
-                enabled,
-                egui::Button::new(egui::RichText::new(label).color(selection.stroke.color))
-                    .min_size(egui::vec2(96.0, 36.0))
-                    .fill(selection.bg_fill)
-                    .stroke(selection.stroke),
-            );
-            let cancel = ui.add_sized([80.0, 36.0], egui::Button::new("Cancel"));
-            (approve, cancel)
-        },
-    )
-    .inner
+    ui.add_space(10.0);
+    let colors = crate::ui::chrome_colors(ui);
+    egui::Frame::new()
+        .fill(colors.footer_band)
+        .corner_radius(10)
+        .inner_margin(egui::Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 34.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let approve_style = crate::ui::sims_style::primary_pill_style(colors);
+                    let approve = ui
+                        .add_enabled_ui(enabled, |ui| {
+                            crate::ui::sims_style::glossy_pill_button(
+                                ui,
+                                None,
+                                label,
+                                34.0,
+                                approve_style,
+                            )
+                        })
+                        .inner;
+                    approve.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label)
+                    });
+                    let cancel_style = crate::ui::sims_style::surface_pill_style(ui, false, colors);
+                    let cancel = crate::ui::sims_style::glossy_pill_button(
+                        ui,
+                        None,
+                        "Cancel",
+                        34.0,
+                        cancel_style,
+                    );
+                    cancel.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "Cancel")
+                    });
+                    (approve, cancel)
+                },
+            )
+            .inner
+        })
+        .inner
 }
 
 pub fn close(ui: &mut Ui) -> Response {
-    ui.add_space(16.0);
-    ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), 36.0),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| ui.add_sized([80.0, 36.0], egui::Button::new("Close")),
-    )
-    .inner
+    ui.add_space(10.0);
+    let colors = crate::ui::chrome_colors(ui);
+    egui::Frame::new()
+        .fill(colors.footer_band)
+        .corner_radius(10)
+        .inner_margin(egui::Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 34.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    let close_style = crate::ui::sims_style::surface_pill_style(ui, false, colors);
+                    let btn = crate::ui::sims_style::glossy_pill_button(
+                        ui,
+                        None,
+                        "Close",
+                        34.0,
+                        close_style,
+                    );
+                    btn.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "Close")
+                    });
+                    btn
+                },
+            )
+            .inner
+        })
+        .inner
 }
 
 pub fn text_field(ui: &mut Ui, label: &str, value: &mut String) -> Response {

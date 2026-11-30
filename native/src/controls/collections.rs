@@ -173,6 +173,10 @@ impl Controls {
     }
 
     pub(crate) fn collection_toolbar(&mut self, ui: &mut egui::Ui, catalog: &mut Catalog) {
+        ui.horizontal_wrapped(|ui| self.collection_toolbar_controls(ui, catalog));
+    }
+
+    pub(crate) fn collection_toolbar_controls(&mut self, ui: &mut egui::Ui, catalog: &mut Catalog) {
         self.collections.apply_filter(catalog);
         if let Some(error) = &self.collections.load_error {
             ui.label(error);
@@ -181,75 +185,77 @@ impl Controls {
             }
             return;
         }
-        ui.horizontal_wrapped(|ui| {
-            let previous = self.collections.active.clone();
-            egui::ComboBox::from_id_salt("library-collections")
-                .selected_text(previous.as_deref().unwrap_or("Collections"))
-                .width(150.0)
-                .wrap_mode(egui::TextWrapMode::Truncate)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.collections.active, None, "Entire library");
-                    for name in self.collections.book.groups.keys() {
-                        ui.selectable_value(
-                            &mut self.collections.active,
-                            Some(name.clone()),
-                            name.as_str(),
-                        );
-                    }
-                });
-            if self.collections.active != previous {
-                self.collections.filter_dirty = true;
-                self.collections.apply_filter(catalog);
-            }
-            if ui.button("New collection").clicked() {
-                self.collections
-                    .edit(Edit::Create(BTreeSet::new()), String::new());
-            }
-            if let Some(name) = self.collections.active.clone() {
-                let mut toggle = None;
-                ui.menu_button("Manage collection", |ui| {
-                    if ui.button("Rename…").clicked() {
-                        self.collections
-                            .edit(Edit::Rename(name.clone()), name.clone());
-                        ui.close();
-                    }
-                    let ready = !catalog.loading && catalog.root.is_some() && !self.busy();
-                    if let Some(ids) = self.collections.book.groups.get(&name) {
-                        for (enabled, label) in
-                            [(true, "Enable collection"), (false, "Disable collection")]
+        let previous = self.collections.active.clone();
+        egui::ComboBox::from_id_salt("library-collections")
+            .selected_text(previous.as_deref().unwrap_or("Collections"))
+            .width(142.0)
+            .wrap_mode(egui::TextWrapMode::Truncate)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.collections.active, None, "Entire library");
+                for name in self.collections.book.groups.keys() {
+                    ui.selectable_value(
+                        &mut self.collections.active,
+                        Some(name.clone()),
+                        name.as_str(),
+                    );
+                }
+            });
+        if self.collections.active != previous {
+            self.collections.filter_dirty = true;
+            self.collections.apply_filter(catalog);
+        }
+        let colors = crate::ui::chrome_colors(ui);
+        let style = crate::ui::sims_style::surface_pill_style(ui, false, colors);
+        if crate::ui::sims_style::glossy_pill_button(ui, None, "New collection", 34.0, style)
+            .clicked()
+        {
+            self.collections
+                .edit(Edit::Create(BTreeSet::new()), String::new());
+        }
+        if let Some(name) = self.collections.active.clone() {
+            let mut toggle = None;
+            ui.menu_button("Manage collection", |ui| {
+                if ui.button("Rename…").clicked() {
+                    self.collections
+                        .edit(Edit::Rename(name.clone()), name.clone());
+                    ui.close();
+                }
+                let ready = !catalog.loading && catalog.root.is_some() && !self.busy();
+                if let Some(ids) = self.collections.book.groups.get(&name) {
+                    for (enabled, label) in
+                        [(true, "Enable collection"), (false, "Disable collection")]
+                    {
+                        let actionable = catalog.mods.iter().any(|entry| {
+                            crate::catalog::needs_toggle(entry, enabled)
+                                && entry.id.as_ref().is_some_and(|id| ids.contains(id))
+                        });
+                        if ui
+                            .add_enabled(ready && actionable, egui::Button::new(label))
+                            .clicked()
                         {
-                            let actionable = catalog.mods.iter().any(|entry| {
-                                crate::catalog::needs_toggle(entry, enabled)
-                                    && entry.id.as_ref().is_some_and(|id| ids.contains(id))
-                            });
-                            if ui
-                                .add_enabled(ready && actionable, egui::Button::new(label))
-                                .clicked()
-                            {
-                                let mod_ids = catalog
-                                    .mods
-                                    .iter()
-                                    .filter(|entry| crate::catalog::needs_toggle(entry, enabled))
-                                    .filter_map(|entry| {
-                                        entry.id.as_ref().filter(|id| ids.contains(*id)).cloned()
-                                    })
-                                    .collect();
-                                toggle = Some((enabled, mod_ids));
-                                ui.close();
-                                break;
-                            }
+                            let mod_ids = catalog
+                                .mods
+                                .iter()
+                                .filter(|entry| crate::catalog::needs_toggle(entry, enabled))
+                                .filter_map(|entry| {
+                                    entry.id.as_ref().filter(|id| ids.contains(*id)).cloned()
+                                })
+                                .collect();
+                            toggle = Some((enabled, mod_ids));
+                            ui.close();
+                            break;
                         }
                     }
-                    if ui.button("Delete collection…").clicked() {
-                        self.collections.edit(Edit::Delete(name.clone()), name);
-                        ui.close();
-                    }
-                });
-                if let Some((enabled, mod_ids)) = toggle {
-                    self.submit_toggle_batch(catalog, enabled, mod_ids);
                 }
+                if ui.button("Delete collection…").clicked() {
+                    self.collections.edit(Edit::Delete(name.clone()), name);
+                    ui.close();
+                }
+            });
+            if let Some((enabled, mod_ids)) = toggle {
+                self.submit_toggle_batch(catalog, enabled, mod_ids);
             }
-        });
+        }
     }
 
     pub(crate) fn collection_selection(&mut self, ui: &mut egui::Ui, catalog: &mut Catalog) {

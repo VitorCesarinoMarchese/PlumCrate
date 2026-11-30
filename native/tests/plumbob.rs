@@ -24,7 +24,7 @@ fn plumcrate_is_the_visible_application_brand_at_both_navigation_sizes() {
 }
 
 #[test]
-fn plumbob_navigation_stays_in_the_blue_rail_on_library_and_discovery() {
+fn sims_top_navigation_bar_hosts_skewed_tabs_on_library_and_discovery() {
     let ctx = egui::Context::default();
     ui::setup(&ctx);
     let mut catalog = Catalog::default();
@@ -35,9 +35,34 @@ fn plumbob_navigation_stays_in_the_blue_rail_on_library_and_discovery() {
         let output = frame(&ctx, &mut view, &mut catalog, 1200.0);
         let library = view.stats.library_tab.unwrap();
         let discover = view.stats.browse_tab.unwrap();
-        assert!(library.right() <= 240.0 && discover.right() <= 240.0, "primary navigation belongs in the rail");
-        assert!(discover.top() > library.bottom(), "destinations stack vertically");
-        assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Discover")));
+        let updates = view.stats.updates_tab.unwrap();
+        assert!(library.bottom() <= 96.0 && discover.bottom() <= 96.0 && updates.bottom() <= 96.0, "primary navigation belongs in the Sims 4 top header bar");
+        assert!(discover.left() > library.right() - 2.0 && updates.left() > discover.right() - 2.0, "top navigation tabs sit horizontally");
+        if let Some(theme_button) = view.stats.theme_button {
+            assert!(updates.right() + 12.0 < theme_button.left(), "top tabs must stay clear of right-side header pills");
+        }
+        assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "DISCOVER")));
+    }
+}
+
+#[test]
+fn sims_pill_buttons_apply_to_light_and_dark_themes() {
+    let ctx = egui::Context::default();
+    ui::setup(&ctx);
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let style = ctx.style_of(theme);
+        for widget in [
+            &style.visuals.widgets.inactive,
+            &style.visuals.widgets.hovered,
+            &style.visuals.widgets.active,
+            &style.visuals.widgets.open,
+        ] {
+            assert!(
+                widget.corner_radius.nw >= 16,
+                "expected Sims 4 pill corner radius (>= 16) in {theme:?}, got {:?}",
+                widget.corner_radius
+            );
+        }
     }
 }
 

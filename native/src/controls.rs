@@ -1102,27 +1102,39 @@ impl Controls {
         let colors = crate::ui::chrome_colors(ui);
         let ready = catalog.root.is_some() && !catalog.loading && !self.picker_open();
         ui.add_enabled_ui(ready, |ui| {
-            ui.scope(|ui| {
-                let v = ui.visuals_mut();
-                for widget in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
-                    widget.weak_bg_fill = colors.primary;
-                    widget.bg_fill = widget.weak_bg_fill;
-                    widget.fg_stroke.color = colors.primary_text;
-                }
-                ui.menu_image_text_button(crate::ui::Icon::Plus.image(colors.primary_text, 18.0), egui::RichText::new("Add mods").color(colors.primary_text).strong(), |ui| {
-                    // Restore the content palette inside the menu.
-                    let style = ui.ctx().style_of(ui.ctx().theme());
-                    *ui.style_mut() = (*style).clone();
-                    for (label, zip) in [("Import folder", false), ("Import ZIP", true)] {
-                        let response = ui.button(label);
-                        if !zip { self.import_rect = Some(response.rect); }
-                        if response.clicked() && let Some(identity) = self.identity(catalog) {
-                            ui.close();
-                            self.start_picker(PickPurpose::Import(identity, zip), ui.ctx(), None);
+            let shadow = egui::Shadow {
+                offset: [0, 3],
+                blur: 7,
+                spread: 0,
+                color: egui::Color32::from_rgba_unmultiplied(10, 32, 80, 105),
+            };
+            egui::Frame::new()
+                .corner_radius(crate::ui::sims_style::PILL_RADIUS)
+                .shadow(shadow)
+                .show(ui, |ui| {
+                    ui.scope(|ui| {
+                        let v = ui.visuals_mut();
+                        for widget in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+                            widget.weak_bg_fill = colors.primary;
+                            widget.bg_fill = widget.weak_bg_fill;
+                            widget.fg_stroke.color = colors.primary_text;
+                            widget.bg_stroke = egui::Stroke::NONE;
                         }
-                    }
+                        ui.menu_image_text_button(crate::ui::Icon::Plus.image(colors.primary_text, 18.0), egui::RichText::new("Add mods").color(colors.primary_text).strong(), |ui| {
+                            // Restore the content palette inside the menu.
+                            let style = ui.ctx().style_of(ui.ctx().theme());
+                            *ui.style_mut() = (*style).clone();
+                            for (label, zip) in [("Import folder", false), ("Import ZIP", true)] {
+                                let response = ui.button(label);
+                                if !zip { self.import_rect = Some(response.rect); }
+                                if response.clicked() && let Some(identity) = self.identity(catalog) {
+                                    ui.close();
+                                    self.start_picker(PickPurpose::Import(identity, zip), ui.ctx(), None);
+                                }
+                            }
+                        });
+                    });
                 });
-            });
         });
     }
     pub fn library_toolbar(&mut self, ui: &mut egui::Ui, catalog: &Catalog) {

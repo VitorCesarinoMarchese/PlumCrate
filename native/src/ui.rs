@@ -2,6 +2,8 @@
 mod folder_browser;
 #[path = "ui/library_folders.rs"]
 mod library_folders;
+#[path = "ui/sims_style.rs"]
+pub(crate) mod sims_style;
 use folder_browser::FolderBrowser;
 use crate::catalog::EntryId;
 use crate::catalog::{Catalog, ModFilter};
@@ -41,11 +43,26 @@ const CUSTOM_CHROME: &str = "custom-theme-chrome";
 
 #[derive(Clone, Copy)]
 pub(crate) struct ChromeColors {
+    pub dark: bool,
     pub rail: Color32,
+    pub header_end: Color32,
     pub rail_text: Color32,
     pub rail_muted: Color32,
-    pub rail_selected: Color32,
-    pub rail_selected_text: Color32,
+    pub tab_active: Color32,
+    pub tab_active_text: Color32,
+    pub tab_inactive: Color32,
+    pub tab_hover: Color32,
+    pub tab_inactive_text: Color32,
+    pub header_pill: Color32,
+    pub header_pill_text: Color32,
+    pub header_pill_border: Color32,
+    pub banner_left: Color32,
+    pub banner_right: Color32,
+    pub banner_text: Color32,
+    pub footer_band: Color32,
+    pub card_shadow: Color32,
+    pub preview_bg: Color32,
+    pub preview_pattern: Color32,
     pub primary: Color32,
     pub primary_text: Color32,
     pub switch_on: Color32,
@@ -53,20 +70,75 @@ pub(crate) struct ChromeColors {
     pub switch_knob: Color32,
 }
 
+pub(crate) fn is_custom_chrome(ui: &egui::Ui) -> bool {
+    let dark = ui.visuals().dark_mode;
+    ui.ctx()
+        .data(|data| data.get_temp::<[Option<ChromeColors>; 2]>(egui::Id::new(CUSTOM_CHROME)))
+        .unwrap_or([None; 2])[usize::from(dark)]
+        .is_some()
+}
+
 pub(crate) fn chrome_colors(ui: &egui::Ui) -> ChromeColors {
     let dark = ui.visuals().dark_mode;
     let custom = ui.ctx().data(|data| data.get_temp::<[Option<ChromeColors>; 2]>(egui::Id::new(CUSTOM_CHROME))).unwrap_or([None; 2]);
     if let Some(colors) = custom[usize::from(dark)] { colors } else {
         ChromeColors {
-            rail: if dark { Color32::from_rgb(28, 31, 38) } else { Color32::from_rgb(8, 99, 185) },
+            dark,
+            rail: if dark { Color32::from_rgb(24, 37, 74) } else { Color32::from_rgb(24, 72, 168) },
+            header_end: if dark { Color32::from_rgb(35, 58, 114) } else { Color32::from_rgb(36, 116, 214) },
             rail_text: Color32::WHITE,
-            rail_muted: if dark { Color32::from_rgb(172, 180, 192) } else { Color32::from_rgb(218, 235, 252) },
-            rail_selected: if dark { Color32::from_rgb(44, 60, 85) } else { Color32::WHITE },
-            rail_selected_text: if dark { Color32::from_rgb(184, 210, 255) } else { Color32::from_rgb(9, 87, 162) },
-            primary: if dark { Color32::from_rgb(55, 116, 214) } else { Color32::from_rgb(18, 99, 202) },
+            rail_muted: if dark { Color32::from_rgb(172, 192, 224) } else { Color32::from_rgb(218, 236, 255) },
+            tab_active: if dark { Color32::from_rgb(104, 214, 82) } else { Color32::from_rgb(124, 230, 74) },
+            tab_active_text: if dark { Color32::from_rgb(14, 34, 22) } else { Color32::from_rgb(14, 42, 74) },
+            tab_inactive: if dark {
+                Color32::from_rgba_unmultiplied(120, 152, 212, 54)
+            } else {
+                Color32::from_rgba_unmultiplied(150, 192, 245, 78)
+            },
+            tab_hover: if dark {
+                Color32::from_rgba_unmultiplied(145, 182, 242, 88)
+            } else {
+                Color32::from_rgba_unmultiplied(180, 216, 255, 115)
+            },
+            tab_inactive_text: Color32::WHITE,
+            header_pill: if dark {
+                Color32::from_rgb(35, 52, 92)
+            } else {
+                Color32::from_rgb(246, 250, 255)
+            },
+            header_pill_text: if dark {
+                Color32::from_rgb(236, 244, 255)
+            } else {
+                Color32::from_rgb(16, 56, 118)
+            },
+            header_pill_border: if dark {
+                Color32::from_rgb(76, 108, 168)
+            } else {
+                Color32::from_rgb(186, 212, 242)
+            },
+            banner_left: if dark { Color32::from_rgb(32, 74, 124) } else { Color32::from_rgb(42, 108, 168) },
+            banner_right: if dark { Color32::from_rgb(26, 94, 110) } else { Color32::from_rgb(32, 126, 138) },
+            banner_text: Color32::WHITE,
+            footer_band: if dark { Color32::from_rgb(26, 38, 64) } else { Color32::from_rgb(206, 222, 236) },
+            card_shadow: if dark {
+                Color32::from_rgba_unmultiplied(4, 8, 20, 76)
+            } else {
+                Color32::from_rgba_unmultiplied(18, 52, 108, 28)
+            },
+            preview_bg: if dark {
+                Color32::from_rgb(34, 46, 68)
+            } else {
+                Color32::from_rgb(222, 236, 248)
+            },
+            preview_pattern: if dark {
+                Color32::from_rgba_unmultiplied(96, 132, 188, 34)
+            } else {
+                Color32::from_rgba_unmultiplied(142, 184, 224, 56)
+            },
+            primary: if dark { Color32::from_rgb(56, 126, 230) } else { Color32::from_rgb(22, 108, 216) },
             primary_text: Color32::WHITE,
-            switch_on: if dark { Color32::from_rgb(78, 132, 81) } else { Color32::from_rgb(66, 126, 22) },
-            switch_off: if dark { Color32::from_rgb(87, 96, 110) } else { Color32::from_rgb(166, 185, 199) },
+            switch_on: if dark { Color32::from_rgb(84, 196, 84) } else { Color32::from_rgb(74, 172, 42) },
+            switch_off: if dark { Color32::from_rgb(76, 92, 122) } else { Color32::from_rgb(166, 188, 206) },
             switch_knob: Color32::WHITE,
         }
     }
@@ -91,8 +163,8 @@ pub(crate) fn search_field(
     let accent = ui.visuals().hyperlink_color;
     let frame = egui::Frame::new()
         .fill(fill)
-        .corner_radius(10)
-        .inner_margin(egui::Margin::symmetric(12, 6))
+        .corner_radius(20)
+        .inner_margin(egui::Margin::symmetric(14, 6))
         .show(ui, |ui| {
             text_on_fill(ui, fill);
             ui.horizontal(|ui| {
@@ -128,10 +200,10 @@ pub(crate) fn search_field(
                 }
                 let submit = with_submit.then(|| {
                     let colors = chrome_colors(ui);
-                    let button = ui.add_sized([88.0, 36.0], egui::Button::new(RichText::new("Search").color(colors.primary_text))
-                        .fill(colors.primary).stroke(egui::Stroke::NONE));
+                    let button = ui.add_sized([88.0, 36.0], egui::Button::new(RichText::new("Search").color(colors.primary_text).strong())
+                        .fill(colors.primary).stroke(egui::Stroke::NONE).corner_radius(sims_style::PILL_RADIUS));
                     if button.hovered() || button.has_focus() {
-                        ui.painter().rect_stroke(button.rect, 9, egui::Stroke::new(1.5, accent), egui::StrokeKind::Inside);
+                        ui.painter().rect_stroke(button.rect, sims_style::PILL_RADIUS, egui::Stroke::new(1.5, accent), egui::StrokeKind::Inside);
                     }
                     button
                 });
@@ -142,21 +214,8 @@ pub(crate) fn search_field(
     let stroke = if focused { egui::Stroke::new(1.5, accent) }
         else if frame.response.hovered() { egui::Stroke::new(1.0, blend(border.color, accent, 0.35)) }
         else { border };
-    ui.painter().rect_stroke(frame.response.rect, 10, stroke, egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(frame.response.rect, 20, stroke, egui::StrokeKind::Inside);
     frame.inner
-}
-
-fn rail_button(ui: &mut egui::Ui, icon: Icon, label: &str, active: bool) -> egui::Response {
-    let colors = chrome_colors(ui);
-    let ink = if active { colors.rail_selected_text } else { colors.rail_text };
-    ui.scope(|ui| {
-        let v = ui.visuals_mut();
-        for widget in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
-            widget.fg_stroke.color = ink;
-        }
-        ui.add_sized([ui.available_width(), 46.0], egui::Button::image_and_text(icon.image(ink, 19.0), RichText::new(label).color(ink).strong())
-            .fill(if active { colors.rail_selected } else { Color32::TRANSPARENT }).stroke(egui::Stroke::NONE))
-    }).inner
 }
 
 fn mod_switch(ui: &mut egui::Ui, enabled: bool, name: &str) -> egui::Response {
@@ -195,26 +254,53 @@ fn base_style(ctx: &egui::Context) {
         v.faint_bg_color = v.extreme_bg_color;
         v.override_text_color = Some(hex_color(&colors.text).unwrap());
         v.weak_text_color = Some(hex_color(&colors.muted_text).unwrap());
-        v.selection.bg_fill = if v.dark_mode { Color32::from_rgb(41, 62, 50) } else { Color32::from_rgb(223, 236, 203) };
-        v.selection.stroke.color = if v.dark_mode { Color32::from_rgb(163, 214, 172) } else { Color32::from_rgb(46, 87, 16) };
+        v.selection.bg_fill = if v.dark_mode { Color32::from_rgb(36, 68, 56) } else { Color32::from_rgb(220, 242, 212) };
+        v.selection.stroke.color = if v.dark_mode { Color32::from_rgb(142, 230, 154) } else { Color32::from_rgb(28, 104, 24) };
         v.hyperlink_color = hex_color(&colors.accent).unwrap();
         v.window_stroke.color = hex_color(&colors.border).unwrap();
         v.widgets.noninteractive.bg_stroke.color = v.window_stroke.color;
         v.widgets.noninteractive.fg_stroke.color = v.weak_text_color();
-        for (widget, fill) in [
-            (&mut v.widgets.inactive, if v.dark_mode { hex_color(&colors.surface).unwrap() } else { Color32::WHITE }),
-            (&mut v.widgets.hovered, if v.dark_mode { Color32::from_rgb(45, 50, 60) } else { Color32::from_rgb(225, 237, 245) }),
-            (&mut v.widgets.active, if v.dark_mode { Color32::from_rgb(52, 59, 71) } else { v.selection.bg_fill }),
-            (&mut v.widgets.open, if v.dark_mode { Color32::from_rgb(45, 50, 60) } else { Color32::from_rgb(225, 237, 245) }),
+        v.popup_shadow = egui::Shadow {
+            offset: [0, 4],
+            blur: 14,
+            spread: 0,
+            color: if v.dark_mode {
+                Color32::from_rgba_unmultiplied(4, 8, 22, 145)
+            } else {
+                Color32::from_rgba_unmultiplied(15, 45, 98, 48)
+            },
+        };
+        v.window_shadow = v.popup_shadow;
+        for (widget, fill, stroke_color) in [
+            (
+                &mut v.widgets.inactive,
+                if v.dark_mode { Color32::from_rgb(36, 50, 82) } else { Color32::WHITE },
+                if v.dark_mode { Color32::from_rgb(68, 92, 138) } else { Color32::from_rgb(186, 206, 226) },
+            ),
+            (
+                &mut v.widgets.hovered,
+                if v.dark_mode { Color32::from_rgb(48, 68, 110) } else { Color32::from_rgb(230, 243, 254) },
+                if v.dark_mode { Color32::from_rgb(112, 162, 242) } else { Color32::from_rgb(56, 146, 226) },
+            ),
+            (
+                &mut v.widgets.active,
+                if v.dark_mode { Color32::from_rgb(56, 82, 132) } else { v.selection.bg_fill },
+                if v.dark_mode { Color32::from_rgb(138, 188, 255) } else { v.selection.stroke.color },
+            ),
+            (
+                &mut v.widgets.open,
+                if v.dark_mode { Color32::from_rgb(48, 68, 110) } else { Color32::from_rgb(230, 243, 254) },
+                if v.dark_mode { Color32::from_rgb(112, 162, 242) } else { Color32::from_rgb(56, 146, 226) },
+            ),
         ] {
-            widget.corner_radius = egui::CornerRadius::same(9);
+            widget.corner_radius = egui::CornerRadius::same(sims_style::PILL_RADIUS);
             widget.bg_fill = fill;
             widget.weak_bg_fill = fill;
-            widget.bg_stroke.color = v.window_stroke.color;
+            widget.bg_stroke = egui::Stroke::new(1.0, stroke_color);
             widget.fg_stroke.color = v.override_text_color.unwrap();
         }
         style.spacing.item_spacing = egui::vec2(10.0, 8.0);
-        style.spacing.button_padding = egui::vec2(14.0, 10.0);
+        style.spacing.button_padding = egui::vec2(16.0, 9.0);
         style.spacing.interact_size.y = 36.0;
         rendering.apply_to_visuals(v);
     });
@@ -259,7 +345,7 @@ pub fn apply_settings_theme(ctx: &egui::Context, settings: &crate::settings::Set
     }
 }
 
-fn blend(a: Color32, b: Color32, amount: f32) -> Color32 {
+pub(crate) fn blend(a: Color32, b: Color32, amount: f32) -> Color32 {
     Color32::from_rgb(
         (f32::from(a.r()) * (1.0 - amount) + f32::from(b.r()) * amount) as u8,
         (f32::from(a.g()) * (1.0 - amount) + f32::from(b.g()) * amount) as u8,
@@ -304,8 +390,14 @@ pub(crate) fn custom_palette_visuals(base: &egui::Visuals, colors: &crate::setti
     v.hyperlink_color = readable_text(accent, &[background]);
     v.window_stroke.color = border; v.widgets.noninteractive.bg_stroke.color = border;
     v.widgets.noninteractive.fg_stroke.color = readable_text(text, &[background]);
-    for (widget, fill) in [(&mut v.widgets.inactive, fills[0]), (&mut v.widgets.hovered, fills[1]), (&mut v.widgets.active, fills[2]), (&mut v.widgets.open, fills[1])] {
-        widget.bg_fill = fill; widget.weak_bg_fill = fill; widget.bg_stroke.color = border;
+    for (widget, fill, border_color) in [
+        (&mut v.widgets.inactive, fills[0], border),
+        (&mut v.widgets.hovered, fills[1], blend(border, accent, 0.45)),
+        (&mut v.widgets.active, fills[2], accent),
+        (&mut v.widgets.open, fills[1], blend(border, accent, 0.45)),
+    ] {
+        widget.corner_radius = egui::CornerRadius::same(sims_style::PILL_RADIUS);
+        widget.bg_fill = fill; widget.weak_bg_fill = fill; widget.bg_stroke = egui::Stroke::new(1.0, border_color);
         widget.fg_stroke.color = readable_text(text, &[fill]);
     }
     Some(v)
@@ -313,12 +405,45 @@ pub(crate) fn custom_palette_visuals(base: &egui::Visuals, colors: &crate::setti
 
 pub(crate) fn custom_palette_chrome(colors: &crate::settings::ThemeColors, visuals: &egui::Visuals) -> ChromeColors {
     let accent = hex_color(&colors.accent).expect("validated palette");
+    let border = hex_color(&colors.border).expect("validated palette");
     let surface = visuals.extreme_bg_color;
     let text = visuals.override_text_color.unwrap_or(visuals.text_color());
     let muted = visuals.weak_text_color();
+    let tab_inactive = blend(surface, accent, 0.12);
+    let tab_hover = blend(surface, accent, 0.22);
+    let banner_left = blend(surface, accent, 0.85);
+    let banner_right = accent;
+    let header_pill = blend(surface, accent, 0.08);
     ChromeColors {
-        rail: surface, rail_text: readable_text(text, &[surface]), rail_muted: readable_text(muted, &[surface]),
-        rail_selected: visuals.selection.bg_fill, rail_selected_text: readable_text(text, &[visuals.selection.bg_fill]),
+        dark: visuals.dark_mode,
+        rail: surface,
+        header_end: border,
+        rail_text: readable_text(text, &[surface]),
+        rail_muted: readable_text(muted, &[surface]),
+        tab_active: accent,
+        tab_active_text: readable_text(surface, &[accent]),
+        tab_inactive,
+        tab_hover,
+        tab_inactive_text: readable_text(text, &[tab_inactive, tab_hover]),
+        header_pill,
+        header_pill_text: readable_text(text, &[header_pill]),
+        header_pill_border: border,
+        banner_left,
+        banner_right,
+        banner_text: readable_text(surface, &[banner_left, banner_right]),
+        footer_band: blend(surface, accent, 0.12),
+        card_shadow: if visuals.dark_mode {
+            Color32::from_rgba_unmultiplied(0, 0, 0, 82)
+        } else {
+            Color32::from_rgba_unmultiplied(20, 20, 30, 26)
+        },
+        preview_bg: blend(surface, accent, if visuals.dark_mode { 0.14 } else { 0.10 }),
+        preview_pattern: Color32::from_rgba_unmultiplied(
+            accent.r(),
+            accent.g(),
+            accent.b(),
+            if visuals.dark_mode { 36 } else { 28 },
+        ),
         primary: accent, primary_text: readable_text(surface, &[accent]),
         switch_on: accent, switch_off: muted, switch_knob: readable_text(surface, &[accent, muted]),
     }
@@ -450,7 +575,6 @@ impl View {
         self.stats = RenderStats::default();
         let mut scan_root = None;
         let narrow = ui.available_width() < 900.0;
-        let foreground = ui.visuals().text_color();
         let review_open = controls.as_ref().is_some_and(|c| c.review_open() || c.busy());
         if !self.help_open
             && !egui::Popup::is_any_open(ui.ctx())
@@ -468,183 +592,224 @@ impl View {
             && ui.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::F));
         if search_requested { self.detail_open = None; self.help_open = false; self.updates_page = false; }
         if !review_open && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::F1)) { self.help_open = true; }
-        if !narrow {
-            let colors = chrome_colors(ui);
-            egui::Panel::left("library-navigation").exact_size(240.0).resizable(false)
-                .frame(egui::Frame::new().fill(colors.rail).inner_margin(24))
-                .show(ui, |ui| {
-                    ui.visuals_mut().override_text_color = Some(colors.rail_text);
-                    ui.visuals_mut().weak_text_color = Some(colors.rail_muted);
-                    ui.horizontal(|ui| { self.brand(ui); });
-                    ui.add_space(28.0);
-                    self.destinations(ui, &mut controls, true);
-                    ui.add_space(20.0);
-                    ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                        if let Some(c) = controls.as_deref_mut() {
-                            if rail_button(ui, Icon::Settings, "Settings", c.settings_page).clicked() { c.settings_page = !c.settings_page; }
-                            if rail_button(ui, Icon::Trash, "Trash", false).clicked() { c.open_trash(catalog); }
-                        }
-                    });
-                });
-        }
+        let colors = chrome_colors(ui);
+        let custom_chrome = is_custom_chrome(ui);
+        let compact_right = ui.available_width() < 1260.0;
         egui::Panel::top("catalog-header")
             .resizable(false)
             .frame(
                 egui::Frame::new()
-                    .fill(ui.visuals().panel_fill)
-                    .inner_margin(egui::Margin::symmetric(24, 10)),
+                    .fill(colors.rail)
+                    .inner_margin(egui::Margin::symmetric(if narrow { 14 } else { 24 }, 12)),
             )
             .show(ui, |ui| {
+                sims_style::paint_header_backdrop(ui.painter(), ui.max_rect().expand2(egui::vec2(if narrow { 14.0 } else { 24.0 }, 12.0)), colors, custom_chrome);
+                ui.visuals_mut().override_text_color = Some(colors.rail_text);
+                ui.visuals_mut().weak_text_color = Some(colors.rail_muted);
                 ui.horizontal(|ui| {
-                    if narrow { self.brand(ui); }
-                    else if let Some(root) = catalog.root.as_ref()
-                        && ui.add(egui::Button::image_and_text(Icon::Folder.image(foreground, 18.0), "The Sims 4")).on_hover_text(root.display().to_string()).clicked() {
-                            if let Some(c) = controls.as_deref_mut() { c.choose_game_folder(ui.ctx(), Some(root.clone())); }
-                            else { self.editing_root = true; self.root_input = root.display().to_string(); }
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    self.brand(ui);
+                    if !narrow {
+                        ui.add_space(16.0);
+                        self.destinations(ui, &mut controls, false);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if narrow && let Some(c) = controls.as_deref_mut()
-                            && ui.selectable_label(c.settings_page, "Settings").clicked()
-                        {
-                            c.settings_page = !c.settings_page;
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if let Some(c) = controls.as_deref_mut() {
+                            let settings_btn = sims_style::header_pill_button(
+                                ui,
+                                Some(Icon::Settings),
+                                if narrow { "" } else { "Settings" },
+                                c.settings_page,
+                                colors,
+                            )
+                            .on_hover_text("Settings");
+                            settings_btn.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), c.settings_page, "Settings"));
+                            if settings_btn.clicked() {
+                                c.settings_page = !c.settings_page;
+                            }
+                            let trash_btn = sims_style::header_pill_button(
+                                ui,
+                                Some(Icon::Trash),
+                                if compact_right { "" } else { "Trash" },
+                                false,
+                                colors,
+                            )
+                            .on_hover_text("Trash");
+                            trash_btn.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "Trash"));
+                            if trash_btn.clicked() {
+                                c.open_trash(catalog);
+                            }
                         }
-                        if narrow && let Some(root) = catalog.root.as_ref()
-                            && ui.add(egui::Button::image(Icon::Folder.image(foreground, 18.0))).on_hover_text(format!("Change game folder: {}", root.display())).clicked() {
+                        if let Some(root) = catalog.root.as_ref() {
+                            let folder_btn = sims_style::header_pill_button(
+                                ui,
+                                Some(Icon::Folder),
+                                if compact_right { "" } else { "The Sims 4" },
+                                false,
+                                colors,
+                            )
+                            .on_hover_text(format!("Change game folder: {}", root.display()));
+                            folder_btn.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "The Sims 4"));
+                            if folder_btn.clicked() {
                                 if let Some(c) = controls.as_deref_mut() { c.choose_game_folder(ui.ctx(), Some(root.clone())); }
                                 else { self.editing_root = true; self.root_input = root.display().to_string(); }
+                            }
                         }
-                        if narrow && let Some(c) = controls.as_deref_mut()
-                            && ui.add(egui::Button::image(Icon::Trash.image(foreground, 18.0))).on_hover_text("Trash").clicked() { c.open_trash(catalog); }
                         if let Some(c) = controls.as_deref_mut() {
                             c.app_updates.banner(ui);
                         }
-                        if let Some(c) = controls.as_deref_mut() { c.activity_header(ui, catalog.loading, narrow); }
-                        if ui.button("Help").on_hover_text("Tasks and keyboard shortcuts (F1)").clicked() { self.help_open = true; }
-                        if !controls.as_ref().is_some_and(|c| c.settings_page) {
-                        let dark = ui.visuals().dark_mode;
-                        let icon = if dark { Icon::Sun } else { Icon::Moon };
-                        let label = if dark { "Light" } else { "Dark" };
-                        let theme_button = ui.add(egui::Button::image_and_text(
-                            icon.image(foreground, 16.0),
-                            if narrow { "" } else { label },
-                        )).on_hover_text(format!("Switch to {label} appearance"));
-                        theme_button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
-                        self.stats.theme_button = Some(theme_button.rect);
-                        if theme_button.clicked() {
-                            if let Some(c) = controls.as_deref_mut() {
-                                c.set_color_mode(
-                                    ui.ctx(),
-                                    if dark {
-                                        crate::settings::Theme::Light
-                                    } else {
-                                        crate::settings::Theme::Dark
-                                    },
-                                );
-                            } else {
-                                ui.ctx().set_theme(if dark {
-                                    egui::Theme::Light
-                                } else {
-                                    egui::Theme::Dark
-                                });
-                            }
+                        if let Some(c) = controls.as_deref_mut() { c.activity_header(ui, catalog.loading, narrow || compact_right); }
+                        if sims_style::header_pill_button(ui, None, "Help", self.help_open, colors)
+                            .on_hover_text("Tasks and keyboard shortcuts (F1)")
+                            .clicked()
+                        {
+                            self.help_open = true;
                         }
+                        if !controls.as_ref().is_some_and(|c| c.settings_page) {
+                            let dark = ui.visuals().dark_mode;
+                            let icon = if dark { Icon::Sun } else { Icon::Moon };
+                            let label = if dark { "Light" } else { "Dark" };
+                            let theme_button = sims_style::header_pill_button(
+                                ui,
+                                Some(icon),
+                                if narrow || compact_right { "" } else { label },
+                                false,
+                                colors,
+                            )
+                            .on_hover_text(format!("Switch to {label} appearance"));
+                            theme_button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
+                            self.stats.theme_button = Some(theme_button.rect);
+                            if theme_button.clicked() {
+                                if let Some(c) = controls.as_deref_mut() {
+                                    c.set_color_mode(
+                                        ui.ctx(),
+                                        if dark {
+                                            crate::settings::Theme::Light
+                                        } else {
+                                            crate::settings::Theme::Dark
+                                        },
+                                    );
+                                } else {
+                                    ui.ctx().set_theme(if dark {
+                                        egui::Theme::Light
+                                    } else {
+                                        egui::Theme::Dark
+                                    });
+                                }
+                            }
                         }
                     });
                 });
-                if narrow { ui.horizontal_wrapped(|ui| self.destinations(ui, &mut controls, false)); }
-                if self.browse_page || self.updates_page || (!self.editing_root && catalog.root.is_some()) { return; }
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.add(Icon::Folder.image(ui.visuals().weak_text_color(), 18.0));
-                    match catalog.root.as_ref().filter(|_| !self.editing_root) {
-                        None => {
-                            if let Some(c) = controls.as_deref_mut()
-                                && ui
-                                    .add_enabled(
-                                        !c.picker_open(),
-                                        egui::Button::new("Choose folder"),
-                                    )
-                                    .clicked()
-                            {
-                                c.choose_game_folder(ui.ctx(), None);
-                            }
-                            let response = ui.add_sized(
-                                [(ui.available_width() - 80.0).max(100.0), 36.0],
-                                egui::TextEdit::singleline(&mut self.root_input).text_color(crate::ui::readable_text(ui.visuals().text_color(), &[ui.visuals().text_edit_bg_color()]))
-                                    .hint_text(egui::RichText::new("Game folder containing Mods").color(crate::ui::readable_text(ui.visuals().weak_text_color(), &[ui.visuals().text_edit_bg_color()])))
-                                    .margin(egui::vec2(10.0, 9.0)),
-                            );
-                            let enter = response.lost_focus()
-                                && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                            if ui.button("Open").clicked() || enter {
-                                let value = self.root_input.trim();
-                                if !value.is_empty() {
-                                    scan_root = Some(PathBuf::from(value));
-                                    self.editing_root = false;
-                                }
-                            }
-                        }
-                        Some(root) => {
-                            let path = root.to_string_lossy();
-                            let tail: String = path
-                                .chars()
-                                .rev()
-                                .take(if narrow { 36 } else { 64 })
-                                .collect::<String>()
-                                .chars()
-                                .rev()
-                                .collect();
-                            let display = if tail.len() < path.len() {
-                                format!("…{tail}")
-                            } else {
-                                tail
-                            };
-                            ui.allocate_ui_with_layout(
-                                egui::vec2((ui.available_width() - 130.0).max(100.0), 34.0),
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(display)
-                                                .color(ui.visuals().weak_text_color()),
-                                        )
-                                        .truncate(),
-                                    )
-                                    .on_hover_text(path.as_ref());
-                                },
-                            );
-                            if ui.button("Change folder").clicked() {
-                                if let Some(c) = controls.as_deref_mut() {
-                                    c.choose_game_folder(ui.ctx(), Some(root.clone()));
-                                } else {
-                                    self.root_input = path.into_owned();
-                                    self.editing_root = true;
-                                }
-                            }
-                        }
-                    }
-                });
-                if (self.editing_root || catalog.root.is_none()) && !self.instances.is_empty() {
-                    egui::ComboBox::from_id_salt("instances")
-                        .selected_text("Detected game folders")
-                        .show_ui(ui, |ui| {
-                            for instance in &self.instances {
-                                let label = instance.path.to_string_lossy();
-                                if ui
-                                    .selectable_label(
-                                        catalog.root.as_ref() == Some(&instance.path),
-                                        label.as_ref(),
-                                    )
-                                    .clicked()
-                                {
-                                    self.root_input = label.into_owned();
-                                    scan_root = Some(instance.path.clone());
-                                    self.editing_root = false;
-                                }
-                            }
-                        });
+                if narrow {
+                    ui.add_space(8.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        self.destinations(ui, &mut controls, true);
+                    });
                 }
             });
+        if !self.browse_page && !self.updates_page && (self.editing_root || catalog.root.is_none()) {
+            egui::Panel::top("game-folder-bar")
+                .resizable(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(ui.visuals().panel_fill)
+                        .inner_margin(egui::Margin::symmetric(if narrow { 14 } else { 24 }, 8)),
+                )
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(Icon::Folder.image(ui.visuals().weak_text_color(), 18.0));
+                        match catalog.root.as_ref().filter(|_| !self.editing_root) {
+                            None => {
+                                if let Some(c) = controls.as_deref_mut()
+                                    && ui
+                                        .add_enabled(
+                                            !c.picker_open(),
+                                            egui::Button::new("Choose folder"),
+                                        )
+                                        .clicked()
+                                {
+                                    c.choose_game_folder(ui.ctx(), None);
+                                }
+                                let response = ui.add_sized(
+                                    [(ui.available_width() - 88.0).max(100.0), 36.0],
+                                    egui::TextEdit::singleline(&mut self.root_input).text_color(crate::ui::readable_text(ui.visuals().text_color(), &[ui.visuals().text_edit_bg_color()]))
+                                        .hint_text(egui::RichText::new("Game folder containing Mods").color(crate::ui::readable_text(ui.visuals().weak_text_color(), &[ui.visuals().text_edit_bg_color()])))
+                                        .margin(egui::vec2(12.0, 9.0)),
+                                );
+                                let enter = response.lost_focus()
+                                    && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                                if ui.button("Open").clicked() || enter {
+                                    let value = self.root_input.trim();
+                                    if !value.is_empty() {
+                                        scan_root = Some(PathBuf::from(value));
+                                        self.editing_root = false;
+                                    }
+                                }
+                            }
+                            Some(root) => {
+                                let path = root.to_string_lossy();
+                                let tail: String = path
+                                    .chars()
+                                    .rev()
+                                    .take(if narrow { 36 } else { 64 })
+                                    .collect::<String>()
+                                    .chars()
+                                    .rev()
+                                    .collect();
+                                let display = if tail.len() < path.len() {
+                                    format!("…{tail}")
+                                } else {
+                                    tail
+                                };
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2((ui.available_width() - 130.0).max(100.0), 34.0),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(display)
+                                                    .color(ui.visuals().weak_text_color()),
+                                            )
+                                            .truncate(),
+                                        )
+                                        .on_hover_text(path.as_ref());
+                                    },
+                                );
+                                if ui.button("Change folder").clicked() {
+                                    if let Some(c) = controls.as_deref_mut() {
+                                        c.choose_game_folder(ui.ctx(), Some(root.clone()));
+                                    } else {
+                                        self.root_input = path.into_owned();
+                                        self.editing_root = true;
+                                    }
+                                }
+                            }
+                        }
+                    });
+                    if (self.editing_root || catalog.root.is_none()) && !self.instances.is_empty() {
+                        egui::ComboBox::from_id_salt("instances")
+                            .selected_text("Detected game folders")
+                            .show_ui(ui, |ui| {
+                                for instance in &self.instances {
+                                    let label = instance.path.to_string_lossy();
+                                    if ui
+                                        .selectable_label(
+                                            catalog.root.as_ref() == Some(&instance.path),
+                                            label.as_ref(),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.root_input = label.into_owned();
+                                        scan_root = Some(instance.path.clone());
+                                        self.editing_root = false;
+                                    }
+                                }
+                            });
+                    }
+                });
+        }
 
         let settings_page = controls.as_ref().is_some_and(|c| c.settings_page);
         egui::CentralPanel::default().frame(egui::Frame::new().fill(ui.visuals().panel_fill).inner_margin(24))
@@ -683,7 +848,7 @@ impl View {
                     ui.add_space(16.0);
                 }
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Your mods").size(32.0).strong().color(ui.visuals().text_color()));
+                    ui.label(RichText::new("Your mods").size(30.0).strong().color(ui.visuals().text_color()));
                     let count = if self.layout == LibraryLayout::Folders {
                         self.folders.summary(catalog)
                     } else {
@@ -692,45 +857,90 @@ impl View {
                     ui.label(RichText::new(count).size(14.0).color(ui.visuals().weak_text_color()));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some(c) = controls.as_deref_mut() { c.add_mods_button(ui, catalog); }
-                        if ui.add_enabled(catalog.root.is_some() && !catalog.loading,
-                            egui::Button::image(Icon::Refresh.image(foreground, 18.0))).on_hover_text("Rescan mods").clicked() {
+                        let refresh_style = sims_style::surface_pill_style(ui, false, colors);
+                        if ui.add_enabled_ui(catalog.root.is_some() && !catalog.loading, |ui| {
+                            sims_style::glossy_pill_button(ui, Some(Icon::Refresh), "", 34.0, refresh_style)
+                                .on_hover_text("Rescan mods")
+                        }).inner.clicked() {
                             scan_root = catalog.root.clone();
                         }
                     });
                 });
-                ui.add_space(12.0);
-                if let Some(c) = controls.as_deref_mut() { c.library_toolbar(ui, catalog); if c.update_summary(ui, true) { self.updates_page = true; } ui.add_space(12.0); }
+                ui.add_space(10.0);
+                if let Some(c) = controls.as_deref_mut() { c.library_toolbar(ui, catalog); if c.update_summary(ui, true) { self.updates_page = true; } ui.add_space(8.0); }
                 let mut query = catalog.query.clone();
                 let field = search_field(ui, &mut query, "Search mods", "library-search", search_requested, false);
                 self.stats.search = Some(field.input.rect);
                 self.stats.search_clear = field.clear;
                 if field.input.changed() { catalog.search(query); }
-                ui.add_space(16.0);
+                ui.add_space(12.0);
+                let total_count = catalog.mods.len();
+                let enabled_count = catalog.mods.iter().filter(|m| m.enabled).count();
+                let disabled_count = total_count.saturating_sub(enabled_count);
                 ui.horizontal_wrapped(|ui| {
-                    for (filter, label) in [(ModFilter::All, "All"), (ModFilter::Installed, "On"), (ModFilter::Stored, "Off")] {
-                        if ui.add(egui::Button::new(label).selected(catalog.installation_filter == filter)).on_hover_text(filter.label()).clicked() { catalog.set_filter(filter); }
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    for (filter, base_label, count) in [
+                        (ModFilter::All, "All", total_count),
+                        (ModFilter::Installed, "On", enabled_count),
+                        (ModFilter::Stored, "Off", disabled_count),
+                    ] {
+                        let label = if catalog.loading || total_count == 0 {
+                            base_label.to_owned()
+                        } else {
+                            format!("{base_label} {count}")
+                        };
+                        let active = catalog.installation_filter == filter;
+                        let style = sims_style::surface_pill_style(ui, active, colors);
+                        if sims_style::glossy_pill_button(ui, None, &label, 34.0, style)
+                            .on_hover_text(filter.label())
+                            .clicked()
+                        {
+                            catalog.set_filter(filter);
+                        }
                     }
-                    let select = ui.add(egui::Button::new(if self.selecting { "Done" } else if self.layout == LibraryLayout::Folders { "Select mods" } else { "Select" }).selected(self.selecting));
+                    let select_style = sims_style::surface_pill_style(ui, self.selecting, colors);
+                    let select_label = if self.selecting {
+                        "Done"
+                    } else if self.layout == LibraryLayout::Folders {
+                        "Select mods"
+                    } else {
+                        "Select"
+                    };
+                    let select = sims_style::glossy_pill_button(
+                        ui,
+                        None,
+                        select_label,
+                        34.0,
+                        select_style,
+                    );
                     self.stats.select_mode = Some(select.rect);
                     if select.clicked() {
                         self.selecting = !self.selecting;
                         self.detail_open = None;
                         catalog.marked.clear();
                     }
+                    if !narrow && let Some(c) = controls.as_deref_mut() {
+                        ui.add_space(6.0);
+                        c.collection_toolbar_controls(ui, catalog);
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let folders = ui.add(egui::Button::image_and_text(Icon::Folder.image(foreground, 18.0), "Folders").selected(self.layout == LibraryLayout::Folders)).on_hover_text("Folder view");
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let folders_style = sims_style::surface_pill_style(ui, self.layout == LibraryLayout::Folders, colors);
+                        let folders = sims_style::glossy_pill_button(ui, Some(Icon::Folder), "Folders", 34.0, folders_style).on_hover_text("Folder view");
                         folders.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "Folders"));
                         if folders.clicked() { self.layout = LibraryLayout::Folders; }
-                        let list = ui.add(egui::Button::image_and_text(Icon::List.image(foreground, 18.0), "").selected(self.layout == LibraryLayout::List)).on_hover_text("List view");
+                        let list_style = sims_style::surface_pill_style(ui, self.layout == LibraryLayout::List, colors);
+                        let list = sims_style::glossy_pill_button(ui, Some(Icon::List), "", 34.0, list_style).on_hover_text("List view");
                         list.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "List"));
                         self.stats.list_switch = Some(list.rect);
                         if list.clicked() { self.layout = LibraryLayout::List; }
-                        let cards = ui.add(egui::Button::image(Icon::Grid.image(foreground, 18.0)).selected(self.layout == LibraryLayout::Cards)).on_hover_text("Card view");
+                        let cards_style = sims_style::surface_pill_style(ui, self.layout == LibraryLayout::Cards, colors);
+                        let cards = sims_style::glossy_pill_button(ui, Some(Icon::Grid), "", 34.0, cards_style).on_hover_text("Card view");
                         cards.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "Cards"));
                         if cards.clicked() { self.layout = LibraryLayout::Cards; }
                     });
                 });
-                if let Some(c) = controls.as_deref_mut() {
+                if narrow && let Some(c) = controls.as_deref_mut() {
                     c.collection_toolbar(ui, catalog);
                 }
                 if self.selecting {
@@ -757,10 +967,30 @@ impl View {
                         }
                     });
                 }
-                ui.add_space(12.0);
-                if catalog.visible.is_empty() && !(self.layout == LibraryLayout::Folders
-                    && catalog.root.is_some() && !catalog.loading)
-                {
+                ui.add_space(10.0);
+                let show_folders = self.layout == LibraryLayout::Folders
+                    && catalog.root.is_some()
+                    && !catalog.loading;
+                if ui.available_height() >= 260.0 && (!catalog.visible.is_empty() || show_folders) {
+                    if self.layout == LibraryLayout::Folders {
+                        let meta = self.folders.summary(catalog);
+                        sims_style::section_banner(ui, "Game Mod Folders", Some(&meta), colors);
+                    } else {
+                        let section_title = match catalog.installation_filter {
+                            ModFilter::All => "Installed & Stored Mods",
+                            ModFilter::Installed => "Enabled Mods",
+                            ModFilter::Stored => "Disabled Mods",
+                        };
+                        let meta = format!(
+                            "{} {}",
+                            catalog.visible.len(),
+                            if catalog.visible.len() == 1 { "mod" } else { "mods" }
+                        );
+                        sims_style::section_banner(ui, section_title, Some(&meta), colors);
+                    }
+                    ui.add_space(10.0);
+                }
+                if catalog.visible.is_empty() && !show_folders {
                     ui.add_space(32.0);
                     let (title, message) = if catalog.loading {
                         ("Reading your catalog", "You can keep using the window while the scan runs.")
@@ -835,16 +1065,15 @@ impl View {
         ui.label(RichText::new("PlumCrate").size(18.0).strong().color(ui.visuals().text_color()));
     }
 
-    fn destinations(&mut self, ui: &mut egui::Ui, controls: &mut Option<&mut crate::controls::Controls>, rail: bool) {
+    fn destinations(&mut self, ui: &mut egui::Ui, controls: &mut Option<&mut crate::controls::Controls>, compact: bool) {
         let settings = controls.as_ref().is_some_and(|c| c.settings_page);
+        let colors = chrome_colors(ui);
         for (icon, label, active) in [
             (Icon::Grid, "Your mods", !self.browse_page && !self.updates_page && !settings),
             (Icon::Compass, "Discover", self.browse_page && !settings),
             (Icon::Refresh, "Updates", self.updates_page && !settings),
         ] {
-            let response = if rail { rail_button(ui, icon, label, active) } else {
-                ui.add(egui::Button::image_and_text(icon.image(ui.visuals().text_color(), 18.0), label).selected(active))
-            };
+            let response = sims_style::skewed_tab(ui, icon, label, active, compact, colors);
             if label == "Your mods" { self.stats.library_tab = Some(response.rect); }
             if label == "Discover" { self.stats.browse_tab = Some(response.rect); }
             if label == "Updates" { self.stats.updates_tab = Some(response.rect); }
@@ -854,7 +1083,6 @@ impl View {
                 self.detail_open = None;
                 if let Some(c) = controls.as_deref_mut() { c.settings_page = false; }
             }
-            if rail { ui.add_space(4.0); }
         }
     }
 
@@ -906,20 +1134,23 @@ impl View {
                                     };
                                     text_on_fill(ui, color);
                                     let stroke = if selected || response.has_focus() {
-                                        egui::Stroke::new(1.5, ui.visuals().selection.stroke.color)
+                                        egui::Stroke::new(2.0, ui.visuals().selection.stroke.color)
+                                    } else if response.hovered() {
+                                        egui::Stroke::new(1.5, ui.visuals().hyperlink_color)
                                     } else {
                                         ui.visuals().widgets.noninteractive.bg_stroke
                                     };
-                                    ui.painter().rect(
+                                    let card_shadow = chrome_colors(ui).card_shadow;
+                                    sims_style::paint_card_surface(
+                                        ui.painter(),
                                         rect,
-                                        12,
                                         color,
                                         stroke,
-                                        egui::StrokeKind::Inside,
+                                        card_shadow,
                                     );
                                     let image_rect = egui::Rect::from_min_max(
-                                        rect.min + egui::vec2(0.0, 0.0),
-                                        egui::pos2(rect.right(), rect.top() + photo_height),
+                                        rect.min + egui::vec2(2.0, 2.0),
+                                        egui::pos2(rect.right() - 2.0, rect.top() + photo_height),
                                     );
                                     self.paint_preview(
                                         ui,
@@ -1558,9 +1789,14 @@ impl View {
         thumbnail: bool,
     ) {
         let state = self.previews.load(ui.ctx(), preview, root);
+        let colors = chrome_colors(ui);
         if thumbnail || !matches!(state, crate::preview::State::Ready(_)) {
-            ui.painter()
-                .rect_filled(rect, 6.0, ui.visuals().widgets.inactive.weak_bg_fill);
+            sims_style::paint_no_preview_backdrop(
+                ui.painter(),
+                rect,
+                colors,
+                ui.visuals().widgets.noninteractive.bg_stroke.color,
+            );
         }
         match state {
             crate::preview::State::Ready(texture) => {
