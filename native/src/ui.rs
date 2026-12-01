@@ -1,5 +1,7 @@
 #[path = "ui/folder_browser.rs"]
 mod folder_browser;
+#[path = "ui/library_folders.rs"]
+mod library_folders;
 use folder_browser::FolderBrowser;
 use crate::catalog::EntryId;
 use crate::catalog::{Catalog, ModFilter};
@@ -368,6 +370,7 @@ enum LibraryLayout {
     #[default]
     Cards,
     List,
+    Folders,
 }
 
 #[derive(Default)]
@@ -388,6 +391,7 @@ pub struct View {
     source_copied: Option<(EntryId, f64)>,
     previews: crate::preview::Previews,
     layout: LibraryLayout,
+    folders: library_folders::LibraryFolders,
 }
 
 #[derive(Default)]
@@ -709,6 +713,9 @@ impl View {
                         catalog.marked.clear();
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let folders = ui.add(egui::Button::image_and_text(Icon::Folder.image(foreground, 18.0), "Folders").selected(self.layout == LibraryLayout::Folders)).on_hover_text("Folder view");
+                        folders.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "Folders"));
+                        if folders.clicked() { self.layout = LibraryLayout::Folders; }
                         let list = ui.add(egui::Button::image_and_text(Icon::List.image(foreground, 18.0), "").selected(self.layout == LibraryLayout::List)).on_hover_text("List view");
                         list.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "List"));
                         self.stats.list_switch = Some(list.rect);
@@ -772,6 +779,7 @@ impl View {
                     LibraryLayout::Cards if ui.available_height() >= 220.0 => self.card_grid(ui, catalog, controls.as_deref_mut()),
                     LibraryLayout::Cards => self.library_list(ui, catalog, controls.as_deref_mut()),
                     LibraryLayout::List => self.library_list(ui, catalog, controls.as_deref_mut()),
+                    LibraryLayout::Folders => self.library_folders(ui, catalog, controls.as_deref_mut()),
                 }
 
             });
@@ -1062,128 +1070,140 @@ impl View {
             .show_rows(ui, row_height, catalog.visible.len(), |ui, range| {
                 for visible_index in range {
                     let index = catalog.visible[visible_index];
-                    let entry = &catalog.mods[index];
-                    let identity = EntryId::of(entry);
-                    let origin = match entry.source {
-                        plumcrate_core::mod_scan::ModSource::Managed => "Managed",
-                        plumcrate_core::mod_scan::ModSource::External => "External",
-                    };
-                    let state = if entry.enabled { "Installed" } else { "Stored" };
-                    let count = entry.mod_files.len();
-                    let mut subtitle = format!(
-                        "{origin} · {count} {}",
-                        if count == 1 { "mod file" } else { "mod files" }
-                    );
-                    if entry.partially_installed {
-                        subtitle.push_str(" · Partially installed");
-                    }
-                    if entry.id.as_ref().is_some_and(|id| controls.as_ref().is_some_and(|c| c.updates.available(id))) { subtitle.push_str(" · Update available"); }
-                    let selected = if self.selecting { catalog.marked.contains(&identity) } else { catalog.selected.as_ref() == Some(&identity) };
-                    let mut browse_requested = false;
-                    let mut toggle_requested = false;
-                    let mut mark_requested = false;
-                    let response = ui
-                        .push_id(identity, |ui| {
-                            let (rect, response) = ui.allocate_exact_size(
-                                egui::vec2(ui.available_width(), row_height),
-                                egui::Sense::click(),
-                            );
-                            let visuals = ui.style().interact_selectable(&response, selected);
-                            if selected || response.hovered() || response.has_focus() {
-                                ui.painter().rect_filled(rect, 6.0, visuals.bg_fill);
-                            }
-                            let fill = if selected || response.hovered() || response.has_focus() { visuals.bg_fill } else { ui.visuals().panel_fill };
-                            text_on_fill(ui, fill);
-                            let inner = rect.shrink2(egui::vec2(12.0, if compact {4.0} else {10.0}));
-                            let thumbnail =
-                                egui::Rect::from_min_size(inner.min, egui::Vec2::splat(inner.height().min(44.0)));
-                            if self.selecting {
-                                let mut check_ui = ui.new_child(egui::UiBuilder::new().max_rect(thumbnail).layout(egui::Layout::left_to_right(egui::Align::Center)));
-                                let mut checked = selected;
-                                let check = check_ui.checkbox(&mut checked, "").on_hover_text(format!("Select {}", entry.name));
-                                check.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, selected, format!("Select {}", entry.name)));
-                                mark_requested = check.changed();
-                                if self.stats.first_checkbox.is_none() { self.stats.first_checkbox = Some(check.rect); }
-                            } else {
-                                self.paint_preview(ui, entry.preview.as_deref(), catalog.root.as_deref(), thumbnail, true);
-                            }
-                            let mut row = ui.new_child(
-                                egui::UiBuilder::new()
-                                    .max_rect(egui::Rect::from_min_max(
-                                        egui::pos2(inner.left() + 56.0, inner.top()),
-                                        egui::pos2(inner.right() - 92.0, inner.bottom()),
-                                    ))
-                                    .layout(egui::Layout::top_down(egui::Align::Min)),
-                            );
-                            row.spacing_mut().item_spacing.y = if compact {0.0} else {5.0};
-                            row.add(
-                                egui::Label::new(
-                                    RichText::new(&entry.name).size(15.0).color(ui.visuals().text_color()),
-                                )
-                                .truncate(),
-                            );
-                            let secondary = if selected {
-                                ui.visuals().selection.stroke.color
-                            } else {
-                                ui.visuals().weak_text_color()
-                            };
-                            row.allocate_ui_with_layout(egui::vec2(row.available_width(), 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                if !self.selecting && !catalog.loading {
-                                    browse_requested = ui.link(RichText::new("Browse files").size(12.0)).clicked();
-                                }
-                                ui.add(egui::Label::new(RichText::new(subtitle).size(12.0).color(secondary)).truncate());
-                            });
-                            let mut status = ui.new_child(
-                                egui::UiBuilder::new()
-                                    .max_rect(egui::Rect::from_min_max(
-                                        egui::pos2(inner.right() - 84.0, inner.top()),
-                                        inner.max,
-                                    ))
-                                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
-                            );
-                            if entry.id.is_some() {
-                                let toggle = status.add_enabled_ui(controls.as_ref().is_some_and(|c| !c.busy()) && !catalog.loading,
-                                    |ui| mod_switch(ui, entry.enabled, &entry.name)).inner;
-                                if self.stats.first_toggle.is_none() { self.stats.first_toggle = Some(toggle.rect); }
-                                toggle_requested = toggle.clicked();
-                            } else {
-                                status.label(RichText::new(state).size(12.0).color(secondary));
-                            }
-                            response.widget_info(|| {
-                                egui::WidgetInfo::selected(
-                                    egui::WidgetType::SelectableLabel,
-                                    ui.is_enabled(),
-                                    selected,
-                                    &entry.name,
-                                )
-                            });
-                            response.on_hover_text(&entry.name)
-                        })
-                        .inner;
-                    if toggle_requested {
-                        catalog.select(index);
-                        if let Some(c) = controls.as_deref_mut() { c.toggle_selected(catalog); }
-                    }
-                    if response.secondary_clicked() {
-                        catalog.select(index);
-                    }
-                    if let Some(c) = controls.as_deref_mut() {
-                        response.context_menu(|ui| { text_on_fill(ui, ui.visuals().window_fill); c.mod_menu(ui, catalog) });
-                    }
-                    if self.stats.first_row.is_none() {
-                        self.stats.first_row = Some(response.rect.intersect(ui.clip_rect()));
-                    }
-                    self.stats.rows += 1;
-                    if browse_requested {
-                        self.browse_files(catalog, index);
-                    } else if mark_requested || (self.selecting && response.clicked() && !toggle_requested) {
-                        catalog.toggle_mark(index);
-                    } else if response.clicked() && !toggle_requested {
-                        catalog.select(index);
-                        self.detail_open = catalog.selected.clone();
-                    }
+                    self.library_row(ui, catalog, controls.as_deref_mut(), index, row_height);
                 }
             });
+    }
+
+    fn library_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        catalog: &mut Catalog,
+        mut controls: Option<&mut crate::controls::Controls>,
+        index: usize,
+        row_height: f32,
+    ) {
+        let compact = row_height < 64.0;
+        let entry = &catalog.mods[index];
+        let identity = EntryId::of(entry);
+        let origin = match entry.source {
+            plumcrate_core::mod_scan::ModSource::Managed => "Managed",
+            plumcrate_core::mod_scan::ModSource::External => "External",
+        };
+        let state = if entry.enabled { "Installed" } else { "Stored" };
+        let count = entry.mod_files.len();
+        let mut subtitle = format!(
+            "{origin} · {count} {}",
+            if count == 1 { "mod file" } else { "mod files" }
+        );
+        if entry.partially_installed {
+            subtitle.push_str(" · Partially installed");
+        }
+        if entry.id.as_ref().is_some_and(|id| controls.as_ref().is_some_and(|c| c.updates.available(id))) { subtitle.push_str(" · Update available"); }
+        let selected = if self.selecting { catalog.marked.contains(&identity) } else { catalog.selected.as_ref() == Some(&identity) };
+        let mut browse_requested = false;
+        let mut toggle_requested = false;
+        let mut mark_requested = false;
+        let response = ui
+            .push_id(identity, |ui| {
+                let (rect, response) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), row_height),
+                    egui::Sense::click(),
+                );
+                let visuals = ui.style().interact_selectable(&response, selected);
+                if selected || response.hovered() || response.has_focus() {
+                    ui.painter().rect_filled(rect, 6.0, visuals.bg_fill);
+                }
+                let fill = if selected || response.hovered() || response.has_focus() { visuals.bg_fill } else { ui.visuals().panel_fill };
+                text_on_fill(ui, fill);
+                let inner = rect.shrink2(egui::vec2(12.0, if compact {4.0} else {10.0}));
+                let thumbnail =
+                    egui::Rect::from_min_size(inner.min, egui::Vec2::splat(inner.height().min(44.0)));
+                if self.selecting {
+                    let mut check_ui = ui.new_child(egui::UiBuilder::new().max_rect(thumbnail).layout(egui::Layout::left_to_right(egui::Align::Center)));
+                    let mut checked = selected;
+                    let check = check_ui.checkbox(&mut checked, "").on_hover_text(format!("Select {}", entry.name));
+                    check.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, selected, format!("Select {}", entry.name)));
+                    mark_requested = check.changed();
+                    if self.stats.first_checkbox.is_none() { self.stats.first_checkbox = Some(check.rect); }
+                } else {
+                    self.paint_preview(ui, entry.preview.as_deref(), catalog.root.as_deref(), thumbnail, true);
+                }
+                let mut row = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(egui::Rect::from_min_max(
+                            egui::pos2(inner.left() + 56.0, inner.top()),
+                            egui::pos2(inner.right() - 92.0, inner.bottom()),
+                        ))
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                row.spacing_mut().item_spacing.y = if compact {0.0} else {5.0};
+                row.add(
+                    egui::Label::new(
+                        RichText::new(&entry.name).size(15.0).color(ui.visuals().text_color()),
+                    )
+                    .truncate(),
+                );
+                let secondary = if selected {
+                    ui.visuals().selection.stroke.color
+                } else {
+                    ui.visuals().weak_text_color()
+                };
+                row.allocate_ui_with_layout(egui::vec2(row.available_width(), 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if !self.selecting && !catalog.loading {
+                        browse_requested = ui.link(RichText::new("Browse files").size(12.0)).clicked();
+                    }
+                    ui.add(egui::Label::new(RichText::new(subtitle).size(12.0).color(secondary)).truncate());
+                });
+                let mut status = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(egui::Rect::from_min_max(
+                            egui::pos2(inner.right() - 84.0, inner.top()),
+                            inner.max,
+                        ))
+                        .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                );
+                if entry.id.is_some() {
+                    let toggle = status.add_enabled_ui(controls.as_ref().is_some_and(|c| !c.busy()) && !catalog.loading,
+                        |ui| mod_switch(ui, entry.enabled, &entry.name)).inner;
+                    if self.stats.first_toggle.is_none() { self.stats.first_toggle = Some(toggle.rect); }
+                    toggle_requested = toggle.clicked();
+                } else {
+                    status.label(RichText::new(state).size(12.0).color(secondary));
+                }
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::SelectableLabel,
+                        ui.is_enabled(),
+                        selected,
+                        &entry.name,
+                    )
+                });
+                response.on_hover_text(&entry.name)
+            })
+            .inner;
+        if toggle_requested {
+            catalog.select(index);
+            if let Some(c) = controls.as_deref_mut() { c.toggle_selected(catalog); }
+        }
+        if response.secondary_clicked() {
+            catalog.select(index);
+        }
+        if let Some(c) = controls {
+            response.context_menu(|ui| { text_on_fill(ui, ui.visuals().window_fill); c.mod_menu(ui, catalog) });
+        }
+        if self.stats.first_row.is_none() {
+            self.stats.first_row = Some(response.rect.intersect(ui.clip_rect()));
+        }
+        self.stats.rows += 1;
+        if browse_requested {
+            self.browse_files(catalog, index);
+        } else if mark_requested || (self.selecting && response.clicked() && !toggle_requested) {
+            catalog.toggle_mark(index);
+        } else if response.clicked() && !toggle_requested {
+            catalog.select(index);
+            self.detail_open = catalog.selected.clone();
+        }
     }
 
     fn browse_files(&mut self, catalog: &mut Catalog, index: usize) {
@@ -2097,6 +2117,80 @@ mod tests {
     }
 
     #[test]
+    fn folders_expand_into_independent_mods_and_selectable_companion_files() {
+        let ctx = egui::Context::default();
+        setup(&ctx);
+        let mut catalog = Catalog::default();
+        let generation = catalog.begin_scan("/fixture/The Sims 4".into());
+        let entries = [
+            ("On mod", Some("enabled"), true, vec!["Clothes/Shoes/on.package"]),
+            ("Off bundle", Some("stored"), false, vec!["Clothes/Shoes/off.package", "Clothes/Shoes/off.ts4script"]),
+            ("External folder", None, true, vec!["Clothes/Shoes/loose.package", "Clothes/Shoes/cover.png"]),
+        ].into_iter().map(|(name, id, enabled, files)| serde_json::from_value(serde_json::json!({
+            "key": name, "name": name, "id": id, "enabled": enabled,
+            "source": if id.is_some() { "managed" } else { "external" },
+            "mod_files": files.iter().filter(|file| !file.ends_with(".png")).collect::<Vec<_>>(),
+            "files": files, "group_path": ["Clothes"]
+        })).unwrap()).collect();
+        catalog.accept_scan(generation, Ok(entries));
+        let mut view = View::default();
+        let temp = tempfile::tempdir().unwrap();
+        let mut controls = crate::controls::Controls::new(temp.path().join("managed"), temp.path().into(), Default::default(), || {}).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while controls.busy() {
+            controls.poll(&mut catalog);
+            assert!(std::time::Instant::now() < deadline, "startup recovery timed out");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let mut frame = |view: &mut View, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 1080.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                view.show_with_controls(ui, &mut catalog, &mut controls);
+                controls.show_dialogs(ui.ctx(), &catalog);
+            });
+            output.textures_delta.clear();
+            output
+        };
+        frame(&mut view, vec![]);
+        let mut output = frame(&mut view, vec![]);
+        let position = |output: &egui::FullOutput, label: &str| output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::epaint::Shape::Text(text) if text.galley.text() == label => Some(text.visual_bounding_rect().center()),
+            _ => None,
+        });
+        for label in ["Folders", "Clothes", "Shoes"] {
+            let pos = position(&output, label).unwrap_or_else(|| panic!("missing {label} button"));
+            frame(&mut view, click(pos));
+            output = frame(&mut view, vec![]);
+        }
+        for label in ["On mod", "Off bundle", "loose.package", "cover.png"] {
+            assert!(position(&output, label).is_some(), "{label} should be visible");
+        }
+        assert_eq!(view.stats.missing_photos, 2, "a preview per managed mod");
+        assert!(view.stats.first_toggle.is_some());
+        for label in ["loose.package", "cover.png"] {
+            frame(&mut view, click(position(&output, label).unwrap()));
+            output = frame(&mut view, vec![]);
+        }
+        assert!(position(&output, "2 files selected").is_some());
+        frame(&mut view, click(position(&output, "Shoes").unwrap()));
+        output = frame(&mut view, vec![]);
+        assert!(position(&output, "On mod").is_none());
+        assert!(position(&output, "loose.package").is_none());
+        frame(&mut view, click(position(&output, "Review selected files").unwrap()));
+        frame(&mut view, vec![]);
+        output = frame(&mut view, vec![]);
+        for path in ["Clothes/Shoes/loose.package", "Clothes/Shoes/cover.png"] {
+            assert!(position(&output, path).is_some(), "{path} should appear in the review");
+        }
+        assert!(controls.review_open());
+        assert_eq!(catalog.selected, Some(EntryId::External("External folder".into())));
+    }
+
+    #[test]
     fn library_layout_controls_have_accessible_names() {
         let ctx = egui::Context::default();
         setup(&ctx);
@@ -2106,7 +2200,7 @@ mod tests {
         render(&ctx, &mut view, &mut catalog, vec![], 1200.0);
         let output = render(&ctx, &mut view, &mut catalog, vec![], 1200.0);
         let tree = output.platform_output.accesskit_update.unwrap();
-        for label in ["Cards", "List"] {
+        for label in ["Cards", "List", "Folders"] {
             assert!(tree.nodes.iter().any(|(_, node)| node.label() == Some(label)), "missing accessible {label} control");
         }
     }

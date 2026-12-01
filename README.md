@@ -32,7 +32,7 @@ Browse your collection by photo, find a file by name, and choose which mods are 
 
 | Feature | What you can do |
 | --- | --- |
-| Browse your collection | Switch between photo cards and a compact list. Search mod names and filenames, or filter installed and stored mods. |
+| Browse your collection | Choose cards, a compact list, or **Folders**. Expand a folder to see its managed mods with previews and individual switches. Search mod names and filenames, or filter installed and stored mods. |
 | Search CurseForge | Browse Sims 4 mods and custom content by name, content type, category, game version, and sort order. Read author descriptions, inspect release dependencies, and view screenshots inside the app. Requires your API key in local Settings. |
 | Install from CurseForge | Choose Download in browser to open the selected release’s download page, with inline source-saving and installation consent. The app verifies the completed download, imports it, and enables it automatically. |
 | Bring your own mods | Import a local folder or ZIP archive, or review existing game mods before moving them into the managed library. |
@@ -42,6 +42,8 @@ Browse your collection by photo, find a file by name, and choose which mods are 
 | Update the AppImage | Receive app update notices from GitHub, approve a verified download, and restart with the previous AppImage preserved. |
 | Recover removed mods | Move managed mods to trash and review where they will go before restoring them. |
 | Make it yours | Choose light, dark, or system appearance, create a custom theme, and remember your game folders. |
+
+In **Folders**, select a loose package or script along with any companion files it needs. Choose **Review selected files**, check the paths, then choose **Manage selected files**. PlumCrate gives those files one switch and preserves their original locations in the game. Repeat for each mod you want to control separately.
 
 ## Alpha release
 
