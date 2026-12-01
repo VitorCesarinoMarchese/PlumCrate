@@ -687,6 +687,7 @@ impl Controls {
         let operation = if matches!(
             &action,
             Action::Migrate { .. }
+                | Action::ManageSelectedFiles { .. }
                 | Action::ManualSource(_)
                 | Action::Attach(_)
                 | Action::RemoveSource
@@ -956,6 +957,23 @@ impl Controls {
             })
         }
     }
+    pub(crate) fn review_selected_files(&mut self, catalog: &mut Catalog, index: usize, selected: Vec<String>) {
+        if catalog.loading || self.busy() || self.review_open() {
+            return;
+        }
+        let Some(entry) = catalog.mods.get(index) else { return };
+        if entry.source != plumcrate_core::mod_scan::ModSource::External
+            || !entry.mod_files.iter().any(|file| selected.contains(file))
+        {
+            return;
+        }
+        let mut lines = vec!["PlumCrate will preserve the originals and install managed links at the listed paths. One switch will control these files together.".into()];
+        lines.extend(selected.iter().cloned());
+        let action = Action::ManageSelectedFiles { reviewed: entry.files.clone(), selected };
+        catalog.select(index);
+        self.confirm(catalog, action, "Review selected files", lines);
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, catalog: &Catalog) {
         self.toolbar(ui, catalog);
         self.selected_actions(ui, catalog);
@@ -2424,6 +2442,47 @@ mod tests {
         assert!(!std::path::Path::new(&entry.trashed_path).exists());
         assert_eq!(std::fs::read(source.join("mod.package")).unwrap(), b"original");
         assert!(controls.operations.iter().all(|operation| !operation.error));
+    }
+
+    #[test]
+    fn selected_files_review_only_manages_approved_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("game");
+        let managed = dir.path().join("managed");
+        let tops = root.join("Mods/Clothes/Tops");
+        std::fs::create_dir_all(&tops).unwrap();
+        for file in ["Dress.package", "Dress.ts4script", "Shirt.package"] {
+            std::fs::write(tops.join(file), file).unwrap();
+        }
+        let mut catalog = Catalog::default();
+        let generation = catalog.begin_scan(root.clone());
+        catalog.accept_scan(generation, Ok(crate::worker::scan(&root, &managed).unwrap().mods));
+        let mut controls = Controls::new(managed.clone(), dir.path().into(), Settings::default(), || {}).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while controls.busy() {
+            controls.poll(&mut catalog);
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        let files = vec!["Clothes/Tops/Dress.package".to_owned(), "Clothes/Tops/Dress.ts4script".to_owned()];
+        controls.review_selected_files(&mut catalog, 0, files.clone());
+        let Some(Dialog::Confirm { identity, action, lines, .. }) = controls.dialog.take() else {
+            panic!("expected a review before any migration");
+        };
+        assert!(controls.operations.is_empty());
+        assert_eq!(lines[1..], files);
+        assert!(!tops.join("Dress.package").is_symlink());
+        controls.approve(&catalog, &identity, action).unwrap();
+        while controls.busy() {
+            controls.poll(&mut catalog);
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(tops.join("Dress.package").is_symlink());
+        assert!(tops.join("Dress.ts4script").is_symlink());
+        assert!(!tops.join("Shirt.package").is_symlink());
+        let entries = crate::worker::scan(&root, &managed).unwrap().mods;
+        assert_eq!(entries.iter().find(|m| m.id.is_some()).unwrap().files, files);
     }
 
     #[test]

@@ -28,6 +28,7 @@ pub enum Action {
     Toggle { enabled: bool },
     ToggleBatch { enabled: bool, mod_ids: Vec<String> },
     Migrate { files: Vec<String> },
+    ManageSelectedFiles { reviewed: Vec<String>, selected: Vec<String> },
     Rename(String),
     ManualSource(String),
     Attach(SourceCandidate),
@@ -62,6 +63,7 @@ impl Action {
             Self::ToggleBatch { enabled: true, .. } => "Enable selected",
             Self::ToggleBatch { enabled: false, .. } => "Disable selected",
             Self::Migrate { .. } => "Manage external mod",
+            Self::ManageSelectedFiles { .. } => "Manage selected files",
             Self::Rename(_) => "Rename",
             Self::ManualSource(_) | Self::Attach(_) => "Attach source",
             Self::RemoveSource => "Remove source",
@@ -265,6 +267,15 @@ pub fn execute(job: &Job) -> Result<Output, String> {
             Ok(Output::Changed(
                 result.issues.into_iter().map(|i| i.message).collect(),
             ))
+        }
+        Action::ManageSelectedFiles { reviewed, selected } => {
+            let Some(EntryId::External(key)) = &job.identity.entry else {
+                return Err("Select files from an external mod".into());
+            };
+            let result = plumcrate_core::external_migration::migrate_external_selection(
+                managed, &mods, key, reviewed, selected,
+            ).map_err(error)?;
+            Ok(Output::Changed(result.issues.into_iter().map(|issue| issue.message).collect()))
         }
         Action::Rename(name) => {
             storage::set_custom_display_name(managed, id(job)?, name.clone()).map_err(error)?;
