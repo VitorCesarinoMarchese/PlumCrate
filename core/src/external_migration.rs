@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -6,7 +7,7 @@ use uuid::Uuid;
 
 use crate::error::{ErrorCode, ManagerError};
 use crate::managed_storage::{create_managed_mod_transaction, ImportRequest};
-use crate::mod_scan::{scan_mods, ModSource};
+use crate::mod_scan::{is_mod_file, scan_mods, ModSource, ScannedMod};
 use crate::toggle::IssueEvent;
 use crate::{fs_scope, link_ownership, operation};
 
@@ -17,22 +18,111 @@ pub struct MigrateResult {
     pub issues: Vec<IssueEvent>,
 }
 
+pub fn migrate_external_selection(
+    managed_root: &Path,
+    game_mods_dir: &Path,
+    external_mod_key: &str,
+    reviewed_files: &[String],
+    selected_files: &[String],
+) -> Result<MigrateResult, ManagerError> {
+    let _guard = operation::acquire(managed_root)?;
+    let external = find_external(managed_root, game_mods_dir, external_mod_key)?;
+    let current: BTreeSet<_> = external.files.iter().collect();
+    let reviewed: BTreeSet<_> = reviewed_files.iter().collect();
+    if current != reviewed
+        || reviewed.len() != reviewed_files.len()
+        || current.len() != external.files.len()
+    {
+        return Err(ManagerError::new(
+            ErrorCode::PathCollision,
+            "The external file list has changed or is ambiguous. Review the files again.",
+        ));
+    }
+    let selected: BTreeSet<_> = selected_files.iter().collect();
+    if selected.len() != selected_files.len() || !selected.is_subset(&reviewed) {
+        return Err(ManagerError::new(
+            ErrorCode::InvalidPath,
+            "Choose each file once from the reviewed external group.",
+        ));
+    }
+    let name = selected
+        .iter()
+        .find(|file| is_mod_file(file))
+        .and_then(|file| Path::new(file).file_name())
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| {
+            ManagerError::new(
+                ErrorCode::InvalidPath,
+                "Select at least one package or script file.",
+            )
+        })?;
+    // A leading [Creator] groups loose files. Use the item title when it follows the tag.
+    let item_name = name
+        .trim_start()
+        .strip_prefix('[')
+        .and_then(|text| text.split_once(']'))
+        .map(|(_, title)| title.trim_start())
+        .filter(|title| Path::new(title).extension().is_some())
+        .unwrap_or(name);
+    migrate_files(
+        managed_root,
+        game_mods_dir,
+        external_mod_key,
+        item_name.to_owned(),
+        selected_files,
+    )
+}
+
 pub fn migrate_external_mod(
     managed_root: &Path,
     game_mods_dir: &Path,
     external_mod_key: &str,
 ) -> Result<MigrateResult, ManagerError> {
     let _guard = operation::acquire(managed_root)?;
+    let external = find_external(managed_root, game_mods_dir, external_mod_key)?;
+    migrate_files(
+        managed_root,
+        game_mods_dir,
+        external_mod_key,
+        external.name,
+        &external.files,
+    )
+}
+
+fn find_external(
+    managed_root: &Path,
+    game_mods_dir: &Path,
+    external_mod_key: &str,
+) -> Result<ScannedMod, ManagerError> {
     fs_scope::component(external_mod_key)?;
     let scanned = scan_mods(game_mods_dir, managed_root)?;
-    let mut matching = scanned.into_iter().filter(|entry| entry.key == external_mod_key).peekable();
+    let mut matching = scanned
+        .into_iter()
+        .filter(|entry| entry.key == external_mod_key)
+        .peekable();
     if matching.peek().is_none() {
-        return Err(ManagerError::new(ErrorCode::NotFound, format!("External mod not found: {external_mod_key}")));
+        return Err(ManagerError::new(
+            ErrorCode::NotFound,
+            format!("External mod not found: {external_mod_key}"),
+        ));
     }
-    let external = matching.find(|entry| entry.source == ModSource::External).ok_or_else(|| {
-        ManagerError::new(ErrorCode::ExternalLink, format!("Mod is not external: {external_mod_key}"))
-    })?;
+    matching
+        .find(|entry| entry.source == ModSource::External)
+        .ok_or_else(|| {
+            ManagerError::new(
+                ErrorCode::ExternalLink,
+                format!("Mod is not external: {external_mod_key}"),
+            )
+        })
+}
 
+fn migrate_files(
+    managed_root: &Path,
+    game_mods_dir: &Path,
+    external_mod_key: &str,
+    name: String,
+    files: &[String],
+) -> Result<MigrateResult, ManagerError> {
     let temporary = managed_root.join("tmp");
     fs_scope::create_dir_all(&temporary)?;
     let staging = tempfile::Builder::new()
@@ -40,14 +130,14 @@ pub fn migrate_external_mod(
         .tempdir_in(temporary)
         .map_err(fs_scope::io_error)?;
 
-    copy_external_contents(game_mods_dir, staging.path(), &external.files)?;
+    copy_external_contents(game_mods_dir, staging.path(), files)?;
 
     let mut transaction = operation::Transaction::new(managed_root, "external_migration")?;
     let result = (|| {
         let imported = create_managed_mod_transaction(
             managed_root,
             ImportRequest {
-                name: external.name,
+                name,
                 slug: None,
                 source_dir: staging.path().to_owned(),
             },
@@ -57,7 +147,7 @@ pub fn migrate_external_mod(
             game_mods_dir,
             managed_root,
             &imported.mod_id,
-            &external.files,
+            files,
             &mut transaction,
         )?;
         Ok(imported)
@@ -199,7 +289,104 @@ mod tests {
 
     use tempfile::TempDir;
 
-    use super::migrate_external_mod;
+    use super::{migrate_external_mod, migrate_external_selection};
+    use crate::managed_storage::read_managed_mod;
+
+    #[test]
+    fn migrates_only_reviewed_selection_in_shared_folder() {
+        let tmp = TempDir::new().unwrap();
+        let managed = tmp.path().join("managed");
+        let game = tmp.path().join("Mods");
+        let reviewed = [
+            "Shared/Other.package",
+            "Shared/Set/Summer_Dress.package",
+            "Shared/Set/readme.txt",
+        ]
+        .map(String::from);
+        fs::create_dir_all(game.join("Shared/Set")).unwrap();
+        fs::create_dir_all(&managed).unwrap();
+        for path in &reviewed {
+            fs::write(game.join(path), path).unwrap();
+        }
+
+        let migrated =
+            migrate_external_selection(&managed, &game, "Shared", &reviewed, &reviewed[1..])
+                .unwrap();
+        let meta = read_managed_mod(&managed, &migrated.managed_mod_id).unwrap();
+        assert_eq!(meta.effective_display_name(), "Summer Dress");
+        assert_eq!(meta.files, reviewed[1..]);
+        for path in &reviewed[1..] {
+            let target = managed
+                .join("mods")
+                .join(&meta.mod_id)
+                .join("files")
+                .join(path);
+            assert_eq!(fs::read_link(game.join(path)).unwrap(), target);
+            assert_eq!(fs::read_to_string(target).unwrap(), *path);
+        }
+        let sibling = game.join(&reviewed[0]);
+        assert!(!sibling.is_symlink());
+        assert_eq!(fs::read_to_string(sibling).unwrap(), reviewed[0]);
+    }
+
+    #[test]
+    fn individual_creator_prefixed_packages_keep_their_item_names() {
+        let tmp = TempDir::new().unwrap();
+        let managed = tmp.path().join("managed");
+        let game = tmp.path().join("Mods");
+        let reviewed = ["[Creator] Dress.package", "[Creator] Shirt.package"].map(String::from);
+        fs::create_dir_all(&game).unwrap();
+        fs::create_dir_all(&managed).unwrap();
+        for path in &reviewed {
+            fs::write(game.join(path), b"package").unwrap();
+        }
+        for (index, expected) in ["Dress", "Shirt"].iter().enumerate() {
+            let migrated = migrate_external_selection(
+                &managed,
+                &game,
+                "Creator",
+                &reviewed[index..],
+                &reviewed[index..=index],
+            )
+            .unwrap();
+            let meta = read_managed_mod(&managed, &migrated.managed_mod_id).unwrap();
+            assert_eq!(meta.effective_display_name(), *expected);
+        }
+    }
+
+    #[test]
+    fn rejects_stale_reviews_and_invalid_selections_before_migration() {
+        let tmp = TempDir::new().unwrap();
+        let managed = tmp.path().join("managed");
+        let game = tmp.path().join("Mods");
+        let reviewed = ["Shared/Other.package", "Shared/readme.txt"].map(String::from);
+        fs::create_dir_all(game.join("Shared")).unwrap();
+        fs::create_dir_all(&managed).unwrap();
+        for path in &reviewed {
+            fs::write(game.join(path), path).unwrap();
+        }
+        fs::write(game.join("Elsewhere.package"), b"other group").unwrap();
+        let invalid_selections = [
+            vec![],
+            vec![reviewed[1].clone()],
+            vec![reviewed[0].clone(); 2],
+            vec!["Elsewhere.package".to_string()],
+            vec!["../outside.package".to_string()],
+        ];
+        for selection in invalid_selections {
+            assert!(
+                migrate_external_selection(&managed, &game, "Shared", &reviewed, &selection)
+                    .is_err()
+            );
+        }
+        fs::write(game.join("Shared/new.package"), b"new").unwrap();
+        assert!(
+            migrate_external_selection(&managed, &game, "Shared", &reviewed, &reviewed[..1])
+                .is_err()
+        );
+        assert!(!managed.join("mods").exists());
+        assert!(!game.join(&reviewed[0]).is_symlink());
+    }
 
     #[test]
     fn migrates_external_symlink_mod_to_managed_storage() {
