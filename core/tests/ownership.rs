@@ -272,3 +272,154 @@ fn genuine_legacy_relative_link_with_parent_components_is_owned() {
     assert!(!fixture.game.join("test.package").exists());
     assert!(sidecar.is_file());
 }
+
+#[test]
+fn placed_bundle_keeps_its_game_paths_across_toggle_and_trash() {
+    use plumcrate_core::{lifecycle, link_ownership, mod_scan::scan_mods};
+
+    let fixture = Fixture::new();
+    let bundle = fixture.managed.join("mods").join(&fixture.id);
+    let mut meta = read_managed_mod(&fixture.managed, &fixture.id).unwrap();
+    fs::create_dir(bundle.join("files/Tops")).unwrap();
+    fs::rename(
+        bundle.join("files/test.package"),
+        bundle.join("files/Tops/test.package"),
+    )
+    .unwrap();
+    fs::write(bundle.join("files/Tops/preview.png"), b"preview").unwrap();
+    meta.files = vec!["Tops/test.package".into(), "Tops/preview.png".into()];
+    plumcrate_core::managed_storage::write_managed_mod(&fixture.managed, &meta).unwrap();
+
+    let other_game = fixture.temp.path().join("other/Mods");
+    fs::create_dir_all(&other_game).unwrap();
+    assert!(
+        apply_toggle(&fixture.managed, &other_game, &fixture.id, true)
+            .unwrap()
+            .applied
+    );
+    let other_record =
+        link_ownership::record_path(&fixture.managed, &fixture.id, &other_game).unwrap();
+    let other_bytes = fs::read(&other_record).unwrap();
+    let record = link_ownership::record_path(&fixture.managed, &fixture.id, &fixture.game).unwrap();
+    fs::write(
+        &record,
+        serde_json::to_vec(&serde_json::json!({
+            "version": 3,
+            "modId": fixture.id,
+            "instanceRoot": fixture.game.canonicalize().unwrap(),
+            "placement": {"kind": "folder", "path": "Clothes/Knitwear"},
+            "links": [],
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let expected = [
+        "Clothes/Knitwear/test.package",
+        "Clothes/Knitwear/preview.png",
+    ];
+    let stored = scan_mods(&fixture.game, &fixture.managed)
+        .unwrap()
+        .remove(0);
+    assert!(!stored.enabled);
+    assert_eq!(stored.files, meta.files);
+    assert_eq!(stored.game_paths.as_deref().unwrap(), expected);
+    let plan = dry_run_toggle(&fixture.managed, &fixture.game, &fixture.id, true).unwrap();
+    assert_eq!(
+        plan.operations
+            .iter()
+            .map(|op| op.path.as_str())
+            .collect::<Vec<_>>(),
+        expected
+    );
+
+    fixture.enable();
+    let enabled = scan_mods(&fixture.game, &fixture.managed)
+        .unwrap()
+        .remove(0);
+    assert!(enabled.enabled);
+    for (path, stored) in expected.iter().zip(&meta.files) {
+        assert_eq!(
+            fs::read_link(fixture.game.join(path)).unwrap(),
+            bundle.join("files").join(stored)
+        );
+    }
+    assert!(
+        apply_toggle(&fixture.managed, &fixture.game, &fixture.id, false)
+            .unwrap()
+            .applied
+    );
+    assert!(expected
+        .iter()
+        .all(|path| fs::symlink_metadata(fixture.game.join(path)).is_err()));
+    assert_eq!(fs::read(&other_record).unwrap(), other_bytes);
+    assert_eq!(
+        fs::read(other_game.join("Tops/test.package")).unwrap(),
+        b"original bytes"
+    );
+
+    fixture.enable();
+    let trash = fixture.temp.path().join("trash/files");
+    let removed =
+        lifecycle::uninstall_managed_mod(&fixture.managed, &fixture.game, &trash, &fixture.id)
+            .unwrap();
+    assert!(expected
+        .iter()
+        .all(|path| fs::symlink_metadata(fixture.game.join(path)).is_err()));
+    lifecycle::restore_trashed_mod(
+        &fixture.managed,
+        &fixture.game,
+        &trash,
+        std::path::Path::new(&removed.trashed_path)
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        read_managed_mod(&fixture.managed, &fixture.id).unwrap(),
+        meta
+    );
+    fixture.enable();
+    assert_eq!(
+        fs::read(fixture.game.join(expected[0])).unwrap(),
+        b"original bytes"
+    );
+    assert!(fs::symlink_metadata(fixture.game.join("Tops/test.package")).is_err());
+}
+
+#[test]
+fn placed_record_cannot_claim_a_link_outside_its_projection() {
+    use plumcrate_core::link_ownership;
+
+    let fixture = Fixture::new();
+    let target = fixture
+        .managed
+        .join("mods")
+        .join(&fixture.id)
+        .join("files/test.package");
+    let original = fixture.game.join("test.package");
+    symlink(&target, &original).unwrap();
+    let record = link_ownership::record_path(&fixture.managed, &fixture.id, &fixture.game).unwrap();
+    fs::write(
+        &record,
+        serde_json::to_vec(&serde_json::json!({
+            "version": 3,
+            "modId": fixture.id,
+            "instanceRoot": fixture.game.canonicalize().unwrap(),
+            "placement": {"kind": "folder", "path": "Moved"},
+            "links": ["test.package"],
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        apply_toggle(&fixture.managed, &fixture.game, &fixture.id, false)
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidPath
+    );
+    assert_eq!(fs::read_link(original).unwrap(), target);
+}

@@ -51,6 +51,7 @@ impl ModFilter {
 #[derive(Default)]
 pub struct Catalog {
     pub mods: Vec<ScannedMod>,
+    pub folders: Vec<PathBuf>,
     pub visible: Vec<usize>,
     pub selected: Option<EntryId>,
     pub marked: HashSet<EntryId>,
@@ -65,6 +66,18 @@ pub struct Catalog {
     curseforge_projects: BTreeMap<u64, EntryId>,
 }
 
+pub fn bundle_folder(files: &[String]) -> &std::path::Path {
+    use std::path::Path;
+    let mut parents = files.iter().filter_map(|file| Path::new(file).parent());
+    let mut shared = parents.next().unwrap_or(Path::new(""));
+    for parent in parents {
+        while !parent.starts_with(shared) {
+            shared = shared.parent().unwrap_or(Path::new(""));
+        }
+    }
+    shared
+}
+
 impl Catalog {
     pub fn generation(&self) -> u64 {
         self.generation
@@ -74,6 +87,7 @@ impl Catalog {
         self.generation += 1;
         if self.root.as_ref() != Some(&root) {
             self.mods.clear();
+            self.folders.clear();
             self.curseforge_projects.clear();
             self.search_keys.clear();
             self.visible.clear();
@@ -103,6 +117,7 @@ impl Catalog {
                     .map(|entry| {
                         std::iter::once(entry.name.as_str())
                             .chain(entry.files.iter().map(String::as_str))
+                            .chain(entry.game_paths.iter().flatten().map(String::as_str))
                             .collect::<Vec<_>>()
                             .join("\n")
                             .to_lowercase()

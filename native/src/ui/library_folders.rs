@@ -1,5 +1,6 @@
 use super::{Catalog, Icon, View};
 use crate::controls::Controls;
+use crate::catalog::{ModFilter, bundle_folder};
 use plumcrate_core::mod_scan::ModSource;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -25,6 +26,8 @@ pub(super) struct LibraryFolders {
     summary: String,
     has_loose_files: bool,
     expanded: HashSet<PathBuf>,
+    revealed: Option<PathBuf>,
+    show_empty: bool,
     rows: Vec<(usize, Row)>,
     selection: Option<FileSelection>,
 }
@@ -49,26 +52,17 @@ fn parent(path: &Path) -> &Path {
     path.parent().unwrap_or(Path::new(""))
 }
 
-fn bundle_folder(files: &[String]) -> &Path {
-    let Some(first) = files.first() else {
-        return Path::new("");
-    };
-    let mut shared = parent(first.as_ref());
-    for file in &files[1..] {
-        while !Path::new(file).starts_with(shared) {
-            shared = parent(shared);
-        }
-    }
-    shared
-}
-
 impl LibraryFolders {
-    fn add(&mut self, folder: &Path, row: Row) {
+    fn add_directory(&mut self, folder: &Path) {
         let mut ancestor = folder;
         while !ancestor.as_os_str().is_empty() && !self.children.contains_key(ancestor) {
             self.children.insert(ancestor.to_owned(), Directory::default());
             ancestor = parent(ancestor);
         }
+    }
+
+    fn add(&mut self, folder: &Path, row: Row) {
+        self.add_directory(folder);
         self.children
             .entry(folder.to_owned())
             .or_default()
@@ -82,30 +76,48 @@ impl LibraryFolders {
 
     fn sync(&mut self, catalog: &Catalog) {
         let scan = Some((catalog.generation(), catalog.loading));
+        let show_empty = catalog.installation_filter == ModFilter::All && !catalog.collection_filtered();
         if self.scan == scan
             && self.visible == catalog.visible
             && self.query == catalog.query
             && self.root == catalog.root
+            && self.show_empty == show_empty
         {
             return;
         }
         if self.root != catalog.root {
             self.expanded.clear();
             self.root.clone_from(&catalog.root);
+            self.revealed = None;
+        }
+        if self.query != catalog.query {
+            self.revealed = None;
         }
         self.children.clear();
         self.selection = None;
         self.scan = scan;
+        self.show_empty = show_empty;
         self.visible.clone_from(&catalog.visible);
         self.query.clone_from(&catalog.query);
         let search = catalog.query.trim().to_lowercase();
+        if show_empty {
+            for folder in &catalog.folders {
+                if search.is_empty() || folder.to_string_lossy().to_lowercase().contains(&search) {
+                    self.add_directory(folder);
+                }
+            }
+        }
+        if let Some(folder) = self.revealed.clone().filter(|folder| catalog.folders.contains(folder)) {
+            self.add_directory(&folder);
+        }
         let mut managed = 0;
         let mut loose = 0;
         for &index in &catalog.visible {
             let entry = &catalog.mods[index];
             if entry.source == ModSource::Managed {
                 managed += 1;
-                self.add(bundle_folder(&entry.mod_files), Row::Managed(index));
+                let files = entry.game_paths.as_deref().unwrap_or(&entry.mod_files);
+                self.add(bundle_folder(files), Row::Managed(index));
             } else {
                 let mod_files: HashSet<_> = entry.mod_files.iter().collect();
                 let matches_entry =
@@ -153,9 +165,13 @@ impl LibraryFolders {
             for row in &directory.rows {
                 counts[kind(row)] += 1;
             }
-            directory.summary = counts.into_iter().zip(["folder", "mod", "loose file"])
-                .filter(|(count, _)| *count > 0)
-                .map(|(count, noun)| quantity(count, noun)).collect::<Vec<_>>().join(" · ");
+            directory.summary = if directory.rows.is_empty() {
+                "Empty".into()
+            } else {
+                counts.into_iter().zip(["folder", "mod", "loose file"])
+                    .filter(|(count, _)| *count > 0)
+                    .map(|(count, noun)| quantity(count, noun)).collect::<Vec<_>>().join(" · ")
+            };
         }
         self.refresh_rows();
     }
@@ -180,6 +196,13 @@ impl LibraryFolders {
                 );
             }
         }
+    }
+
+    fn reveal(&mut self, catalog: &Catalog, folder: &Path) {
+        self.expanded.extend(folder.ancestors().filter(|path| !path.as_os_str().is_empty()).map(Path::to_owned));
+        self.revealed = Some(folder.to_owned());
+        self.scan = None;
+        self.sync(catalog);
     }
 
     fn select_file(&mut self, entry: usize, file: usize, mod_file: bool) {
@@ -265,14 +288,40 @@ impl View {
         if self.selecting {
             folders.selection = None;
         } else {
+            if let Some(controls) = controls.as_deref_mut() {
+                let ready = catalog.root.is_some() && catalog.error.is_none()
+                    && !catalog.loading && !controls.busy();
+                if ui.add_enabled(ready, egui::Button::new("New folder")).clicked() {
+                    controls.choose_game_mod_folder(catalog, true);
+                }
+                ui.add_space(4.0);
+            }
             folders.selection_toolbar(ui, catalog, controls.as_deref_mut());
+        }
+        let mut scroll = egui::ScrollArea::vertical()
+            .id_salt(("library-folders", &folders.root))
+            .auto_shrink([false, false]);
+        if let Some(controls) = controls.as_deref_mut()
+            && !catalog.loading
+            && let Some((root, folder)) = controls.reveal_game_folder.take()
+            && catalog.root.as_ref() == Some(&root)
+        {
+            folders.reveal(catalog, &folder);
+            if let Some(index) = folders.rows.iter().position(|(_, row)| matches!(row, Row::Folder(path) if *path == folder)) {
+                scroll = scroll.vertical_scroll_offset(index as f32 * (HEIGHT + ui.spacing().item_spacing.y));
+            }
         }
         let mut change_folder = None;
         let mut change_file = None;
-        egui::ScrollArea::vertical()
-            .id_salt(("library-folders", &folders.root))
-            .auto_shrink([false, false])
-            .show_rows(ui, HEIGHT, folders.rows.len(), |ui, range| {
+        if folders.rows.is_empty() {
+            ui.add_space(12.0);
+            ui.label(if catalog.query.trim().is_empty() {
+                "No folders or mods to show"
+            } else {
+                "No matching folders or mods"
+            });
+        }
+        scroll.show_rows(ui, HEIGHT, folders.rows.len(), |ui, range| {
                 for i in range {
                     let (depth, row) = &folders.rows[i];
                     let indent = (*depth as f32 * 20.0).min(ui.available_width() * 0.25);
@@ -364,6 +413,58 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blocked_managed_row_explains_why_it_cannot_move() {
+        let fixture = tempfile::tempdir().unwrap();
+        let mut catalog = Catalog::default();
+        let generation = catalog.begin_scan(fixture.path().join("game"));
+        let entry = serde_json::from_value(serde_json::json!({
+            "key":"Coat", "id":"coat", "name":"Coat", "files":["Coat.package"],
+            "mod_files":["Coat.package"], "source":"managed", "enabled":true,
+            "has_unowned_links":true, "group_path":["Coat"], "preview":null
+        })).unwrap();
+        catalog.accept_scan(generation, Ok(vec![entry]));
+        catalog.select(0);
+        let ctx = egui::Context::default();
+        super::super::setup(&ctx);
+        let mut controls = Controls::new(
+            fixture.path().join("managed"), fixture.path().into(),
+            crate::settings::Settings::default(), || {},
+        ).unwrap();
+        let mut view = View { layout: super::super::LibraryLayout::Folders, ..Default::default() };
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            controls.mod_menu(ui, &catalog);
+            view.library_folders(ui, &mut catalog, Some(&mut controls));
+        });
+        output.textures_delta.clear();
+        let has_label = |label: &str| output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::epaint::Shape::Text(text) if text.galley.text() == label)
+        });
+        assert!(has_label("Move unavailable"));
+        assert!(has_label("Resolve unmanaged links in Mods and refresh before moving."));
+        assert!(!has_label("Move to…"));
+        assert!(!has_label("Move to folder…"));
+    }
+
+    #[test]
+    fn reveals_a_new_empty_folder_during_a_search() {
+        let mut catalog = Catalog::default();
+        let generation = catalog.begin_scan("/fixture".into());
+        let folder = PathBuf::from("Clothes/Knitwear");
+        catalog.folders = vec![PathBuf::from("Clothes"), folder.clone(), PathBuf::from("Hair")];
+        catalog.accept_scan(generation, Ok(vec![]));
+        catalog.search("Cardigan".into());
+        let mut folders = LibraryFolders::default();
+        folders.sync(&catalog);
+        assert!(folders.rows.is_empty());
+
+        folders.reveal(&catalog, &folder);
+        assert!(folders.rows.iter().any(|(_, row)| matches!(row, Row::Folder(path) if *path == folder)));
+        assert_eq!(folders.children[&folder].summary, "Empty");
+        assert!(!folders.children.contains_key(Path::new("Hair")));
+        assert_eq!(catalog.query, "Cardigan");
+    }
 
     #[test]
     fn folders_explain_grouping_and_expose_direct_contents() {

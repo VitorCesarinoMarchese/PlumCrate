@@ -758,7 +758,9 @@ impl View {
                     });
                 }
                 ui.add_space(12.0);
-                if catalog.visible.is_empty() {
+                if catalog.visible.is_empty() && !(self.layout == LibraryLayout::Folders
+                    && catalog.root.is_some() && !catalog.loading)
+                {
                     ui.add_space(32.0);
                     let (title, message) = if catalog.loading {
                         ("Reading your catalog", "You can keep using the window while the scan runs.")
@@ -1107,10 +1109,14 @@ impl View {
         if entry.partially_installed {
             subtitle.push_str(" · Partially installed");
         }
+        if entry.has_unowned_links {
+            subtitle.push_str(" · Unmanaged links");
+        }
         if entry.id.as_ref().is_some_and(|id| controls.as_ref().is_some_and(|c| c.updates.available(id))) { subtitle.push_str(" · Update available"); }
         let selected = if self.selecting { catalog.marked.contains(&identity) } else { catalog.selected.as_ref() == Some(&identity) };
         let mut browse_requested = false;
         let mut toggle_requested = false;
+        let mut move_requested = false;
         let mut mark_requested = false;
         let response = ui
             .push_id(identity, |ui| {
@@ -1170,6 +1176,17 @@ impl View {
                 row.allocate_ui_with_layout(egui::vec2(row.available_width(), 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if !self.selecting && !catalog.loading {
                         browse_requested = ui.link(RichText::new("Browse files").size(12.0).underline()).clicked();
+                        if folder_view && entry.id.is_some() {
+                            let reason = crate::controls::move_blocker(entry);
+                            let (label, accessible_label) = match reason {
+                                Some(reason) => ("Move unavailable", format!("Why {} cannot move. {reason}", entry.name)),
+                                None => ("Move to…", format!("Move {} to folder", entry.name)),
+                            };
+                            let ready = controls.as_ref().is_some_and(|c| !c.busy());
+                            let action = ui.add_enabled(ready, egui::Link::new(RichText::new(label).size(12.0).underline()));
+                            action.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, ready, accessible_label.as_str()));
+                            move_requested = action.clicked();
+                        }
                     }
                     ui.add(egui::Label::new(RichText::new(subtitle).size(12.0).color(secondary)).truncate());
                 });
@@ -1210,14 +1227,17 @@ impl View {
         if response.secondary_clicked() {
             catalog.select(index);
         }
-        if let Some(c) = controls {
+        if let Some(c) = controls.as_deref_mut() {
             response.context_menu(|ui| { text_on_fill(ui, ui.visuals().window_fill); c.mod_menu(ui, catalog) });
         }
         if self.stats.first_row.is_none() {
             self.stats.first_row = Some(response.rect.intersect(ui.clip_rect()));
         }
         self.stats.rows += 1;
-        if browse_requested {
+        if move_requested {
+            catalog.select(index);
+            if let Some(c) = controls { c.choose_game_mod_folder(catalog, false); }
+        } else if browse_requested {
             self.browse_files(catalog, index);
         } else if mark_requested || (self.selecting && response.clicked() && !toggle_requested) {
             catalog.toggle_mark(index);

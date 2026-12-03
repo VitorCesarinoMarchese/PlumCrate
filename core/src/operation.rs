@@ -694,7 +694,7 @@ fn decode_journal(path: &Path, root: &Path) -> Result<Journal, ManagerError> {
         || journal.version != 1
         || !matches!(
             journal.kind.as_str(),
-            "enable" | "disable" | "folder_import" | "external_migration" | "trash" | "restore"
+            "enable" | "disable" | "folder_import" | "external_migration" | "trash" | "restore" | "move_mod"
         )
     {
         return Err(invalid(

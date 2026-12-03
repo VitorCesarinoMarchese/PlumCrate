@@ -190,6 +190,7 @@ impl NativeApp {
                     }
                     let mods = result.map(|output| {
                         self.view.scan_ms = Some(output.elapsed_ms);
+                        self.catalog.folders = output.folders;
                         if !self
                             .view
                             .instances

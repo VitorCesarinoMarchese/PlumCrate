@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{ErrorCode, ManagerError};
 use crate::managed_storage::{read_managed_mod, ModMetadata, SourceAttachmentMetadata};
 use crate::metadata_names::detect_display_name;
+use crate::link_ownership::{self, Installation, Placement};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -23,6 +24,8 @@ pub struct ScannedMod {
     pub name: String,
     pub files: Vec<String>,
     pub mod_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_paths: Option<Vec<String>>,
     pub preview: Option<String>,
     #[serde(rename = "sourceUrl", skip_serializing_if = "Option::is_none")]
     pub source_url: Option<String>,
@@ -32,6 +35,8 @@ pub struct ScannedMod {
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub partially_installed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_unowned_links: bool,
     pub group_path: Vec<String>,
 }
 
@@ -50,10 +55,21 @@ enum GroupOwner {
 }
 
 pub fn scan_mods(mods_dir: &Path, managed_root: &Path) -> Result<Vec<ScannedMod>, ManagerError> {
+    scan_library(mods_dir, managed_root).map(|library| library.mods)
+}
+
+pub struct ScannedLibrary {
+    pub mods: Vec<ScannedMod>,
+    pub folders: Vec<PathBuf>,
+}
+
+pub fn scan_library(mods_dir: &Path, managed_root: &Path) -> Result<ScannedLibrary, ManagerError> {
+    let instance = mods_dir.canonicalize().map_err(|e| scan_error(mods_dir, e))?;
     let canonical_root = managed_root.canonicalize().ok();
     let managed_root = canonical_root.as_deref().unwrap_or(managed_root);
     let mut groups: BTreeMap<GroupOwner, (String, Vec<FileEntry>)> = BTreeMap::new();
     let mut stack = vec![mods_dir.to_path_buf()];
+    let mut folders = Vec::new();
 
     while let Some(dir) = stack.pop() {
         let entries = fs::read_dir(&dir).map_err(|e| scan_error(&dir, e))?;
@@ -63,6 +79,11 @@ pub fn scan_mods(mods_dir: &Path, managed_root: &Path) -> Result<Vec<ScannedMod>
             let meta = fs::symlink_metadata(&path).map_err(|e| scan_error(&path, e))?;
 
             if meta.is_dir() {
+                if let Ok(relative) = path.strip_prefix(mods_dir) {
+                    if relative.to_str().is_some() && crate::fs_scope::relative(relative).is_ok() {
+                        folders.push(relative.to_owned());
+                    }
+                }
                 stack.push(path);
                 continue;
             }
@@ -110,22 +131,27 @@ pub fn scan_mods(mods_dir: &Path, managed_root: &Path) -> Result<Vec<ScannedMod>
 
     let mut scanned = groups
         .into_iter()
-        .filter_map(|(_, (key, mut files))| {
+        .map(|(_, (key, mut files))| {
             files.sort_by(|a, b| a.relative.cmp(&b.relative));
-            let scanned = build_scanned_mod(key, files, managed_root);
-            (!scanned.mod_files.is_empty()).then_some(scanned)
+            build_scanned_mod(key, files, &instance, managed_root)
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, _>>()?;
+    scanned.retain(|entry| !entry.mod_files.is_empty());
 
-    append_disabled_managed_mods(&mut scanned, managed_root)?;
-    Ok(scanned)
+    append_disabled_managed_mods(&mut scanned, &instance, managed_root)?;
+    folders.sort_unstable();
+    Ok(ScannedLibrary { mods: scanned, folders })
 }
 
 fn scan_error(path: &Path, error: std::io::Error) -> ManagerError {
     ManagerError::new(ErrorCode::IoError, format!("Scan incomplete. Cannot read {}: {error}", path.display()))
 }
 
-fn append_disabled_managed_mods(scanned: &mut Vec<ScannedMod>, managed_root: &Path) -> Result<(), ManagerError> {
+fn append_disabled_managed_mods(
+    scanned: &mut Vec<ScannedMod>,
+    instance: &Path,
+    managed_root: &Path,
+) -> Result<(), ManagerError> {
     let managed_mods = managed_root.join("mods");
     let entries = match fs::read_dir(&managed_mods) {
         Ok(entries) => entries,
@@ -146,7 +172,9 @@ fn append_disabled_managed_mods(scanned: &mut Vec<ScannedMod>, managed_root: &Pa
         let meta = read_managed_mod(managed_root, &mod_id).map_err(|e| {
             ManagerError::new(e.code, format!("Scan incomplete. Cannot read managed mod {mod_id}: {}", e.message))
         })?;
-        let scanned_mod = scanned_mod_from_metadata(meta, managed_root);
+        let installation = link_ownership::installation_for_instance(managed_root, instance, &meta)?;
+        let game_paths = placed_game_paths(&installation);
+        let scanned_mod = scanned_mod_from_metadata(meta, managed_root, game_paths);
         if !scanned_mod.mod_files.is_empty() {
             scanned.push(scanned_mod);
         }
@@ -154,7 +182,17 @@ fn append_disabled_managed_mods(scanned: &mut Vec<ScannedMod>, managed_root: &Pa
     Ok(())
 }
 
-fn scanned_mod_from_metadata(meta: ModMetadata, managed_root: &Path) -> ScannedMod {
+fn placed_game_paths(installation: &Installation<'_>) -> Option<Vec<String>> {
+    installation.record.as_ref()
+        .filter(|record| record.placement != Placement::Original)
+        .map(|_| installation.files.iter().map(|file| file.destination.clone()).collect())
+}
+
+fn scanned_mod_from_metadata(
+    meta: ModMetadata,
+    managed_root: &Path,
+    game_paths: Option<Vec<String>>,
+) -> ScannedMod {
     let name = meta.effective_display_name().to_string();
     let mod_files = meta
         .files
@@ -177,17 +215,24 @@ fn scanned_mod_from_metadata(meta: ModMetadata, managed_root: &Path) -> ScannedM
         name: name.clone(),
         files: meta.files,
         mod_files,
+        game_paths,
         preview,
         source_url: meta.source_url,
         source_attachment: meta.source_attachment,
         source: ModSource::Managed,
         enabled: false,
         partially_installed: false,
+        has_unowned_links: false,
         group_path: vec![name],
     }
 }
 
-fn build_scanned_mod(key: String, files: Vec<FileEntry>, managed_root: &Path) -> ScannedMod {
+fn build_scanned_mod(
+    key: String,
+    files: Vec<FileEntry>,
+    instance: &Path,
+    managed_root: &Path,
+) -> Result<ScannedMod, ManagerError> {
     let mut enabled = files
         .iter()
         .any(|file| is_mod_file(&file.relative) && file.absolute.is_file());
@@ -214,17 +259,27 @@ fn build_scanned_mod(key: String, files: Vec<FileEntry>, managed_root: &Path) ->
     let raw_name = group_path.last().cloned().unwrap_or_else(|| key.clone());
     let metadata = managed_metadata_from_files(&files, managed_root);
     let mut partially_installed = false;
+    let mut has_unowned_links = false;
+    let mut game_paths = None;
     if let Some(meta) = &metadata {
-        let installed: HashSet<_> = files.iter()
-            .filter(|file| {
-                let expected = managed_root.join("mods").join(&meta.mod_id)
-                    .join("files").join(&file.relative);
-                file.symlink_target.as_ref() == Some(&expected) && file.absolute.is_file()
-            })
-            .map(|file| file.relative.as_str())
-            .collect();
-        enabled = !meta.files.is_empty() && meta.files.iter().all(|file| installed.contains(file.as_str()));
-        partially_installed = !enabled && !installed.is_empty();
+        let installation = link_ownership::installation_for_instance(managed_root, instance, meta)?;
+        game_paths = placed_game_paths(&installation);
+        let by_path: BTreeMap<_, _> = files.iter().map(|file| (file.relative.as_str(), file)).collect();
+        let stored_root = managed_root.join("mods").join(&meta.mod_id).join("files");
+        let mut installed = 0;
+        for path in &installation.files {
+            let Some(file) = by_path.get(path.destination.as_str()) else {
+                continue;
+            };
+            if file.symlink_target.as_ref() == Some(&stored_root.join(path.source)) {
+                has_unowned_links |= !path.recorded;
+                if (game_paths.is_none() || path.recorded) && file.absolute.is_file() {
+                    installed += 1;
+                }
+            }
+        }
+        enabled = installed != 0 && installed == installation.files.len();
+        partially_installed = !enabled && installed != 0;
         all_files.clone_from(&meta.files);
         mod_files = all_files.iter().filter(|file| is_mod_file(file)).cloned().collect();
     }
@@ -252,20 +307,22 @@ fn build_scanned_mod(key: String, files: Vec<FileEntry>, managed_root: &Path) ->
         .map(|meta| meta.effective_display_name().to_string())
         .unwrap_or_else(|| detect_display_name(&raw_name));
 
-    ScannedMod {
+    Ok(ScannedMod {
         key,
         id,
         name,
         files: all_files,
         mod_files,
+        game_paths,
         preview,
         source_url,
         source_attachment,
         source,
         enabled,
         partially_installed,
+        has_unowned_links,
         group_path,
-    }
+    })
 }
 
 fn managed_metadata_from_files(files: &[FileEntry], managed_root: &Path) -> Option<ModMetadata> {
@@ -473,6 +530,7 @@ mod tests {
         let installed = scan_mods(&mods, &managed).unwrap();
         assert_eq!(installed.len(), 1);
         assert_eq!(installed[0].id.as_deref(), Some(meta.mod_id.as_str()));
+        assert!(installed[0].has_unowned_links);
         assert_eq!(
             serde_json::to_value(&installed[0]).expect("json")["enabled"],
             true
