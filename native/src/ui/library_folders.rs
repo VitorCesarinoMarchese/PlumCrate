@@ -1,0 +1,418 @@
+use super::{Catalog, Icon, View};
+use crate::controls::Controls;
+use plumcrate_core::mod_scan::ModSource;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone)]
+enum Row {
+    Folder(PathBuf),
+    Managed(usize),
+    ExternalFile {
+        entry: usize,
+        file: usize,
+        mod_file: bool,
+    },
+}
+
+#[derive(Default)]
+pub(super) struct LibraryFolders {
+    root: Option<PathBuf>,
+    scan: Option<(u64, bool)>,
+    visible: Vec<usize>,
+    query: String,
+    children: BTreeMap<PathBuf, Directory>,
+    summary: String,
+    has_loose_files: bool,
+    expanded: HashSet<PathBuf>,
+    rows: Vec<(usize, Row)>,
+    selection: Option<FileSelection>,
+}
+
+#[derive(Default)]
+struct Directory {
+    rows: Vec<Row>,
+    summary: String,
+}
+
+fn quantity(count: usize, noun: &str) -> String {
+    format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
+}
+
+struct FileSelection {
+    entry: usize,
+    files: BTreeSet<usize>,
+    mod_files: usize,
+}
+
+fn parent(path: &Path) -> &Path {
+    path.parent().unwrap_or(Path::new(""))
+}
+
+fn bundle_folder(files: &[String]) -> &Path {
+    let Some(first) = files.first() else {
+        return Path::new("");
+    };
+    let mut shared = parent(first.as_ref());
+    for file in &files[1..] {
+        while !Path::new(file).starts_with(shared) {
+            shared = parent(shared);
+        }
+    }
+    shared
+}
+
+impl LibraryFolders {
+    fn add(&mut self, folder: &Path, row: Row) {
+        let mut ancestor = folder;
+        while !ancestor.as_os_str().is_empty() && !self.children.contains_key(ancestor) {
+            self.children.insert(ancestor.to_owned(), Directory::default());
+            ancestor = parent(ancestor);
+        }
+        self.children
+            .entry(folder.to_owned())
+            .or_default()
+            .rows.push(row);
+    }
+
+    pub(super) fn summary(&mut self, catalog: &Catalog) -> String {
+        self.sync(catalog);
+        self.summary.clone()
+    }
+
+    fn sync(&mut self, catalog: &Catalog) {
+        let scan = Some((catalog.generation(), catalog.loading));
+        if self.scan == scan
+            && self.visible == catalog.visible
+            && self.query == catalog.query
+            && self.root == catalog.root
+        {
+            return;
+        }
+        if self.root != catalog.root {
+            self.expanded.clear();
+            self.root.clone_from(&catalog.root);
+        }
+        self.children.clear();
+        self.selection = None;
+        self.scan = scan;
+        self.visible.clone_from(&catalog.visible);
+        self.query.clone_from(&catalog.query);
+        let search = catalog.query.trim().to_lowercase();
+        let mut managed = 0;
+        let mut loose = 0;
+        for &index in &catalog.visible {
+            let entry = &catalog.mods[index];
+            if entry.source == ModSource::Managed {
+                managed += 1;
+                self.add(bundle_folder(&entry.mod_files), Row::Managed(index));
+            } else {
+                let mod_files: HashSet<_> = entry.mod_files.iter().collect();
+                let matches_entry =
+                    search.is_empty() || entry.name.to_lowercase().contains(&search);
+                for (file, path) in entry.files.iter().enumerate() {
+                    if matches_entry || path.to_lowercase().contains(&search) {
+                        loose += 1;
+                        self.add(
+                            parent(path.as_ref()),
+                            Row::ExternalFile {
+                                entry: index,
+                                file,
+                                mod_file: mod_files.contains(path),
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        self.summary = format!("{} · {}", quantity(managed, "managed mod"), quantity(loose, "loose file"));
+        self.has_loose_files = loose > 0;
+        let folders: Vec<_> = self
+            .children
+            .keys()
+            .filter(|p| !p.as_os_str().is_empty())
+            .cloned()
+            .collect();
+        if !search.is_empty() {
+            self.expanded.extend(folders.iter().cloned());
+        }
+        for folder in folders {
+            self.children
+                .entry(parent(&folder).to_owned())
+                .or_default()
+                .rows.push(Row::Folder(folder));
+        }
+        for directory in self.children.values_mut() {
+            let mut counts = [0; 3];
+            let kind = |row: &Row| match row {
+                Row::Folder(_) => 0,
+                Row::Managed(_) => 1,
+                Row::ExternalFile { .. } => 2,
+            };
+            directory.rows.sort_by_key(kind);
+            for row in &directory.rows {
+                counts[kind(row)] += 1;
+            }
+            directory.summary = counts.into_iter().zip(["folder", "mod", "loose file"])
+                .filter(|(count, _)| *count > 0)
+                .map(|(count, noun)| quantity(count, noun)).collect::<Vec<_>>().join(" · ");
+        }
+        self.refresh_rows();
+    }
+
+    fn refresh_rows(&mut self) {
+        self.rows.clear();
+        let mut pending = Vec::new();
+        let Some(root) = self.children.get(Path::new("")) else {
+            return;
+        };
+        pending.extend(root.rows.iter().rev().map(|row| (0, row)));
+        while let Some((depth, row)) = pending.pop() {
+            self.rows.push((depth, row.clone()));
+            if let Row::Folder(path) = row
+                && self.expanded.contains(path)
+            {
+                pending.extend(
+                    self.children[path]
+                        .rows.iter()
+                        .rev()
+                        .map(|child| (depth + 1, child)),
+                );
+            }
+        }
+    }
+
+    fn select_file(&mut self, entry: usize, file: usize, mod_file: bool) {
+        let picked = self.selection.get_or_insert_with(|| FileSelection {
+            entry,
+            files: BTreeSet::new(),
+            mod_files: 0,
+        });
+        if picked.files.remove(&file) {
+            picked.mod_files -= usize::from(mod_file);
+        } else {
+            picked.files.insert(file);
+            picked.mod_files += usize::from(mod_file);
+        }
+        if picked.files.is_empty() {
+            self.selection = None;
+        }
+    }
+
+    fn selection_toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        catalog: &mut Catalog,
+        controls: Option<&mut Controls>,
+    ) {
+        let Some(picked) = &self.selection else {
+            if self.has_loose_files {
+                ui.horizontal_wrapped(|ui| {
+                    ui.set_min_height(ui.spacing().interact_size.y);
+                    ui.label("Select loose files to manage them together as one mod.");
+                });
+            }
+            return;
+        };
+        let mut clear = false;
+        ui.horizontal_wrapped(|ui| {
+            let count = picked.files.len();
+            ui.label(if count == 1 {
+                "1 file selected".to_owned()
+            } else {
+                format!("{count} files selected")
+            });
+            let ready = picked.mod_files != 0
+                && !catalog.loading
+                && controls.as_ref().is_some_and(|c| !c.busy());
+            let colors = super::chrome_colors(ui);
+            let review = ui.add_enabled(ready, egui::Button::new(
+                egui::RichText::new("Review as one mod").color(colors.primary_text).strong()
+            ).fill(colors.primary));
+            if picked.mod_files == 0 {
+                review.clone().on_disabled_hover_text(
+                    "Select a package or script to manage with these files.",
+                );
+            }
+            if review.clicked()
+                && let Some(c) = controls
+            {
+                let files = picked
+                    .files
+                    .iter()
+                    .map(|&i| catalog.mods[picked.entry].files[i].clone())
+                    .collect();
+                c.review_selected_files(catalog, picked.entry, files);
+            }
+            clear = ui.link("Clear selection").clicked();
+        });
+        if clear {
+            self.selection = None;
+        }
+    }
+}
+
+impl View {
+    pub(super) fn library_folders(
+        &mut self,
+        ui: &mut egui::Ui,
+        catalog: &mut Catalog,
+        mut controls: Option<&mut Controls>,
+    ) {
+        const HEIGHT: f32 = 48.0;
+        let mut folders = std::mem::take(&mut self.folders);
+        folders.sync(catalog);
+        if self.selecting {
+            folders.selection = None;
+        } else {
+            folders.selection_toolbar(ui, catalog, controls.as_deref_mut());
+        }
+        let mut change_folder = None;
+        let mut change_file = None;
+        egui::ScrollArea::vertical()
+            .id_salt(("library-folders", &folders.root))
+            .auto_shrink([false, false])
+            .show_rows(ui, HEIGHT, folders.rows.len(), |ui, range| {
+                for i in range {
+                    let (depth, row) = &folders.rows[i];
+                    let indent = (*depth as f32 * 20.0).min(ui.available_width() * 0.25);
+                    let size = egui::vec2(ui.available_width(), HEIGHT);
+                    let layout = egui::Layout::left_to_right(egui::Align::Center).with_main_align(egui::Align::Min);
+                    ui.allocate_ui_with_layout(size, layout, |ui| {
+                        ui.add_space(indent);
+                        match row {
+                            Row::Folder(path) => {
+                                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                                let open = folders.expanded.contains(path);
+                                let ink = ui.visuals().hyperlink_color;
+                                let summary = &folders.children[path].summary;
+                                let button = egui::Button::new((
+                                    egui::RichText::new(if open { "▾" } else { "▸" }).size(17.0).color(ink),
+                                    Icon::Folder.image(ink, 18.0),
+                                    egui::RichText::new(name.as_ref()).strong(),
+                                    egui::RichText::new(summary).size(12.0).weak(),
+                                )).truncate().min_size(egui::vec2(ui.available_width(), 34.0));
+                                let response = ui.add(button)
+                                    .on_hover_text(path.display().to_string());
+                                response.widget_info(|| egui::WidgetInfo::labeled(
+                                    egui::WidgetType::Button,
+                                    ui.is_enabled(),
+                                    format!("{} {name}, {summary}", if open { "Collapse" } else { "Expand" }),
+                                ));
+                                if response.clicked() {
+                                    change_folder = Some(path.clone());
+                                }
+                            }
+                            Row::Managed(index) => {
+                                self.library_row(ui, catalog, controls.as_deref_mut(), *index, HEIGHT);
+                            }
+                            Row::ExternalFile { entry, file, mod_file } => {
+                                let (entry, file, mod_file) = (*entry, *file, *mod_file);
+                                let path = &catalog.mods[entry].files[file];
+                                let name = Path::new(path).file_name().unwrap_or_default().to_string_lossy();
+                                ui.add_space(12.0);
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.label(egui::RichText::new("Loose file").size(12.0).weak());
+                                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                        if self.selecting {
+                                            ui.add(Icon::File.image(ui.visuals().weak_text_color(), 16.0));
+                                            ui.add(egui::Label::new(name.as_ref()).truncate());
+                                            return;
+                                        }
+                                        let picked = folders.selection.as_ref();
+                                        let available = picked.is_none_or(|picked| picked.entry == entry);
+                                        let mut checked = picked.is_some_and(|picked| picked.entry == entry && picked.files.contains(&file));
+                                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                                        ui.spacing_mut().icon_width = 17.0;
+                                        let colors = super::chrome_colors(ui);
+                                        let border = egui::Stroke::new(1.0, ui.visuals().text_color());
+                                        let widgets = &mut ui.visuals_mut().widgets;
+                                        for style in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
+                                            style.bg_stroke = border;
+                                            style.corner_radius = egui::CornerRadius::same(3);
+                                            if checked {
+                                                style.bg_fill = colors.primary;
+                                                style.fg_stroke.color = colors.primary_text;
+                                            }
+                                        }
+                                        let check = ui.add_enabled(!catalog.loading && available, egui::Checkbox::new(&mut checked, name.as_ref()))
+                                            .on_hover_text(path)
+                                            .on_disabled_hover_text("Clear the current selection to choose files from another external mod.");
+                                        if check.changed() { change_file = Some((entry, file, mod_file)); }
+                                    });
+                                });
+                            }
+                        }
+                    });
+                }
+            });
+        if let Some((entry, file, mod_file)) = change_file {
+            folders.select_file(entry, file, mod_file);
+            ui.ctx().request_repaint();
+        }
+        if let Some(folder) = change_folder {
+            if !folders.expanded.remove(&folder) {
+                folders.expanded.insert(folder);
+            }
+            folders.refresh_rows();
+            ui.ctx().request_repaint();
+        }
+        self.folders = folders;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folders_explain_grouping_and_expose_direct_contents() {
+        let ctx = egui::Context::default();
+        super::super::setup(&ctx);
+        let mut catalog = Catalog::default();
+        let generation = catalog.begin_scan("/fixture".into());
+        let files = ["Wear/boots.package", "Wear/photo.png", "Wear/Hats/cap.package"];
+        let external = serde_json::from_value(serde_json::json!({
+            "key": "Wear", "name":"Wear", "files":files, "source":"external", "enabled":true,
+            "mod_files":[files[0],files[2]], "group_path":["Wear"]
+        })).unwrap();
+        catalog.accept_scan(generation, Ok(vec![external]));
+        let mut counts = LibraryFolders::default();
+        assert_eq!(counts.summary(&catalog), "0 managed mods · 3 loose files");
+        catalog.search("cap.package".into());
+        assert_eq!(counts.summary(&catalog), "0 managed mods · 1 loose file");
+        catalog.search(String::new());
+        let mut view = View::default();
+        let mut frame = |events| {
+            let mut output = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                view.library_folders(ui, &mut catalog, None);
+            });
+            output.textures_delta.clear();
+            output
+        };
+        let locate = |frame: &egui::FullOutput, label: &str| frame.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::epaint::Shape::Text(text) if text.galley.text() == label => Some(text.visual_bounding_rect()),
+            _ => None,
+        });
+        let _ = frame(vec![]);
+        let collapsed = frame(vec![]);
+        assert!(locate(&collapsed, "1 folder · 2 loose files").is_some(), "show direct contents while collapsed");
+        assert!(locate(&collapsed, "Select loose files to manage them together as one mod.").is_some());
+        let folder = locate(&collapsed, "Wear").unwrap();
+        assert!(folder.left() < 100.0, "align folder headers to the left");
+        let pos = folder.center();
+        frame(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() },
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() },
+        ]);
+        let expanded = frame(vec![]);
+        assert!(locate(&expanded, "1 loose file").is_some());
+        assert!(locate(&expanded, "Loose file").is_some());
+        let name = locate(&expanded, "boots.package").unwrap();
+        assert!(expanded.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::epaint::Shape::Rect(r) if r.rect.right() < name.left() && r.rect.y_range().contains(name.center().y)
+                && r.rect.width() >= 14.0 && (r.rect.width() - r.rect.height()).abs() < 1.0
+                && r.stroke.width >= 1.0 && r.corner_radius.nw <= 3)), "draw an outlined, square checkbox");
+    }
+}

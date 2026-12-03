@@ -687,6 +687,7 @@ impl Controls {
         let operation = if matches!(
             &action,
             Action::Migrate { .. }
+                | Action::ManageSelectedFiles { .. }
                 | Action::ManualSource(_)
                 | Action::Attach(_)
                 | Action::RemoveSource
@@ -956,6 +957,21 @@ impl Controls {
             })
         }
     }
+    pub(crate) fn review_selected_files(&mut self, catalog: &mut Catalog, index: usize, selected: Vec<String>) {
+        if catalog.loading || self.busy() || self.review_open() {
+            return;
+        }
+        let Some(entry) = catalog.mods.get(index) else { return };
+        if entry.source != plumcrate_core::mod_scan::ModSource::External
+            || !entry.mod_files.iter().any(|file| selected.contains(file))
+        {
+            return;
+        }
+        let action = Action::ManageSelectedFiles { reviewed: entry.files.clone(), selected };
+        catalog.select(index);
+        self.confirm(catalog, action, "Review selected files", Vec::new());
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, catalog: &Catalog) {
         self.toolbar(ui, catalog);
         self.selected_actions(ui, catalog);
@@ -1456,7 +1472,25 @@ impl Controls {
                             ("Review URL attachment", identity.current(catalog.root.as_ref(), catalog.selected.as_ref(), catalog.generation()) && !url.trim().is_empty())
                         }
                         Dialog::Confirm { identity, action, lines, .. } => {
-                            for line in lines { ui.label(line.as_str()); }
+                            if let Action::ManageSelectedFiles { selected, .. } = action {
+                                let name = plumcrate_core::external_migration::selected_mod_display_name(selected)
+                                    .unwrap_or_default();
+                                ui.label(egui::RichText::new(name).size(18.0).strong());
+                                ui.label(egui::RichText::new("Starts enabled").strong());
+                                ui.add_space(6.0);
+                                ui.label("PlumCrate keeps a backup of the originals. These files will stay installed at the same game paths and share one switch.");
+                                ui.add_space(8.0);
+                                ui.label(egui::RichText::new("Files in Mods").strong());
+                                let fill = ui.visuals().extreme_bg_color;
+                                egui::Frame::new().fill(fill).inner_margin(8.0).corner_radius(6).show(ui, |ui| {
+                                    crate::ui::text_on_fill(ui, fill);
+                                    for path in selected {
+                                        ui.label(egui::RichText::new(path.as_str()).monospace());
+                                    }
+                                });
+                            } else {
+                                for line in lines { ui.label(line.as_str()); }
+                            }
                             let current = identity.current(catalog.root.as_ref(), catalog.selected.as_ref(), catalog.generation());
                             if !current {
                                 ui.colored_label(ui.visuals().error_fg_color, "Selection or catalog changed. Close and review again.");
@@ -1512,6 +1546,13 @@ impl Controls {
                     let text = crate::ui::readable_text(ui.visuals().text_color(), &[fill]);
                     ui.visuals_mut().selection.bg_fill = fill;
                     ui.visuals_mut().selection.stroke.color = text;
+                    crate::popup::actions(ui, label, enabled)
+                }).inner
+            } else if matches!(&dialog, Dialog::Confirm { action: Action::ManageSelectedFiles { .. }, .. }) {
+                ui.scope(|ui| {
+                    let colors = crate::ui::chrome_colors(ui);
+                    ui.visuals_mut().selection.bg_fill = colors.primary;
+                    ui.visuals_mut().selection.stroke = egui::Stroke::new(1.0, colors.primary_text);
                     crate::popup::actions(ui, label, enabled)
                 }).inner
             } else { crate::popup::actions(ui, label, enabled) };
@@ -2424,6 +2465,60 @@ mod tests {
         assert!(!std::path::Path::new(&entry.trashed_path).exists());
         assert_eq!(std::fs::read(source.join("mod.package")).unwrap(), b"original");
         assert!(controls.operations.iter().all(|operation| !operation.error));
+    }
+
+    #[test]
+    fn selected_files_review_only_manages_approved_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("game");
+        let managed = dir.path().join("managed");
+        let tops = root.join("Mods/Clothes/Tops");
+        std::fs::create_dir_all(&tops).unwrap();
+        for file in ["Dress.package", "Dress.ts4script", "Shirt.package"] {
+            std::fs::write(tops.join(file), file).unwrap();
+        }
+        let mut catalog = Catalog::default();
+        let generation = catalog.begin_scan(root.clone());
+        catalog.accept_scan(generation, Ok(crate::worker::scan(&root, &managed).unwrap().mods));
+        let mut controls = Controls::new(managed.clone(), dir.path().into(), Settings::default(), || {}).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while controls.busy() {
+            controls.poll(&mut catalog);
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        let files = vec!["Clothes/Tops/Dress.package".to_owned(), "Clothes/Tops/Dress.ts4script".to_owned()];
+        controls.review_selected_files(&mut catalog, 0, files.clone());
+        let ctx = egui::Context::default();
+        crate::ui::setup(&ctx);
+        frame(&ctx, &mut controls, &catalog, vec![]);
+        let output = frame(&ctx, &mut controls, &catalog, vec![]);
+        for label in ["Dress", "Starts enabled", "Manage as one mod", &files[0], &files[1]] {
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::epaint::Shape::Text(text) if text.galley.text() == label)), "missing {label}");
+        }
+        assert!(controls.operations.is_empty());
+        assert!(!tops.join("Dress.package").is_symlink());
+        let pos = controls.confirm_rect.unwrap().center();
+        frame(&ctx, &mut controls, &catalog, vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() },
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() },
+        ]);
+        while controls.busy() {
+            controls.poll(&mut catalog);
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(tops.join("Dress.package").is_symlink());
+        assert!(tops.join("Dress.ts4script").is_symlink());
+        assert!(!tops.join("Shirt.package").is_symlink());
+        let entries = crate::worker::scan(&root, &managed).unwrap().mods;
+        let grouped = entries.iter().find(|m| m.id.is_some()).unwrap();
+        assert_eq!(grouped.files, files);
+        assert_eq!(grouped.name, "Dress");
+        assert_eq!(controls.notice.as_deref(), Some("Dress is now managed with 2 files."));
+        assert!(grouped.enabled);
     }
 
     #[test]

@@ -146,7 +146,7 @@ fn append_disabled_managed_mods(scanned: &mut Vec<ScannedMod>, managed_root: &Pa
         let meta = read_managed_mod(managed_root, &mod_id).map_err(|e| {
             ManagerError::new(e.code, format!("Scan incomplete. Cannot read managed mod {mod_id}: {}", e.message))
         })?;
-        let scanned_mod = scanned_mod_from_metadata(meta);
+        let scanned_mod = scanned_mod_from_metadata(meta, managed_root);
         if !scanned_mod.mod_files.is_empty() {
             scanned.push(scanned_mod);
         }
@@ -154,7 +154,7 @@ fn append_disabled_managed_mods(scanned: &mut Vec<ScannedMod>, managed_root: &Pa
     Ok(())
 }
 
-fn scanned_mod_from_metadata(meta: ModMetadata) -> ScannedMod {
+fn scanned_mod_from_metadata(meta: ModMetadata, managed_root: &Path) -> ScannedMod {
     let name = meta.effective_display_name().to_string();
     let mod_files = meta
         .files
@@ -162,13 +162,22 @@ fn scanned_mod_from_metadata(meta: ModMetadata) -> ScannedMod {
         .filter(|path| is_mod_file(path))
         .cloned()
         .collect::<Vec<_>>();
+    let preview = meta.local_preview_path.or(meta.preview_url).or_else(|| {
+        let files_root = managed_root.join("mods").join(&meta.mod_id).join("files");
+        let directory = crate::fs_scope::Directory::open(&files_root).ok()?;
+        let candidates = meta.files.iter().filter(|path| is_preview_candidate(path));
+        choose_preview(candidates.filter_map(|relative| {
+            let file = directory.open_regular(Path::new(relative)).ok()?;
+            Some((files_root.join(relative), file))
+        }))
+    });
     ScannedMod {
         key: meta.mod_id.clone(),
         id: Some(meta.mod_id),
         name: name.clone(),
         files: meta.files,
         mod_files,
-        preview: meta.local_preview_path.or(meta.preview_url),
+        preview,
         source_url: meta.source_url,
         source_attachment: meta.source_attachment,
         source: ModSource::Managed,
@@ -231,7 +240,13 @@ fn build_scanned_mod(key: String, files: Vec<FileEntry>, managed_root: &Path) ->
                 .clone()
                 .or_else(|| meta.preview_url.clone())
         })
-        .or_else(|| choose_preview(&files));
+        .or_else(|| {
+            let candidates = files.iter().filter(|entry| is_preview_candidate(&entry.relative));
+            choose_preview(candidates.filter_map(|entry| {
+                let file = fs::File::open(&entry.absolute).ok()?;
+                Some((entry.absolute.clone(), file))
+            }))
+        });
     let name = metadata
         .as_ref()
         .map(|meta| meta.effective_display_name().to_string())
@@ -323,17 +338,20 @@ fn is_preview_candidate(path: &str) -> bool {
         || lower.contains("cover.")
 }
 
-fn choose_preview(files: &[FileEntry]) -> Option<String> {
+fn choose_preview(files: impl Iterator<Item = (PathBuf, fs::File)>) -> Option<String> {
     files
-        .iter()
-        .filter(|f| is_preview_candidate(&f.relative))
-        .max_by_key(|f| {
-            let dims = image::image_dimensions(&f.absolute).unwrap_or((0, 0));
-            let area = (dims.0 as u64) * (dims.1 as u64);
-            let size = fs::metadata(&f.absolute).map(|m| m.len()).unwrap_or(0);
-            (area, size)
+        .map(|(path, file)| {
+            let size = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+            let dimensions = image::ImageReader::new(std::io::BufReader::new(file))
+                .with_guessed_format()
+                .ok()
+                .and_then(|reader| reader.into_dimensions().ok())
+                .unwrap_or((0, 0));
+            let area = u64::from(dimensions.0) * u64::from(dimensions.1);
+            (path, (area, size))
         })
-        .map(|f| f.absolute.to_string_lossy().to_string())
+        .max_by_key(|(_, rank)| *rank)
+        .map(|(path, _)| path.to_string_lossy().into_owned())
 }
 
 #[cfg(test)]
@@ -577,13 +595,18 @@ mod tests {
     }
 
     #[test]
-    fn includes_disabled_managed_mods_from_metadata() {
+    fn disabled_managed_mod_selects_its_bundled_preview_after_metadata_previews() {
         let root = TempDir::new().expect("tmp");
         let mods = root.path().join("Mods");
         let managed = root.path().join("managed");
         fs::create_dir_all(&mods).expect("mods");
-        fs::create_dir_all(managed.join("mods/id/files")).expect("managed");
-        fs::write(managed.join("mods/id/files/Imported.package"), b"pkg").expect("pkg");
+        let files = managed.join("mods/id/files");
+        fs::create_dir_all(files.join("art")).expect("managed");
+        fs::write(files.join("Imported.package"), b"pkg").expect("pkg");
+        for (name, width) in [("art/large.png", 32), ("small.png", 16)] {
+            ImageBuffer::from_pixel(width, 8, Rgba([7u8, 8, 9, 255]))
+                .save(files.join(name)).unwrap();
+        }
         write_managed_mod(
             &managed,
             &ModMetadata {
@@ -595,7 +618,7 @@ mod tests {
                 detected_name: Some("Imported".to_string()),
                 custom_name: None,
                 slug: None,
-                files: vec!["Imported.package".to_string()],
+                files: vec!["Imported.package".into(), "art/large.png".into(), "small.png".into()],
                 source: "local".to_string(),
                 source_url: None,
                 preview_url: None,
@@ -613,6 +636,22 @@ mod tests {
         assert_eq!(scanned[0].id.as_deref(), Some("id"));
         assert_eq!(scanned[0].name, "Imported");
         assert_eq!(scanned[0].source, ModSource::Managed);
+        assert_eq!(scanned[0].preview.as_deref(), files.join("art/large.png").to_str());
+
+        #[cfg(unix)]
+        {
+            fs::rename(files.join("art"), root.path().join("outside")).unwrap();
+            std::os::unix::fs::symlink(root.path().join("outside"), files.join("art")).unwrap();
+            assert_eq!(scan_mods(&mods, &managed).unwrap()[0].preview.as_deref(), files.join("small.png").to_str());
+        }
+
+        let mut meta = crate::managed_storage::read_managed_mod(&managed, "id").unwrap();
+        meta.preview_url = Some("https://example.org/photo.jpg".into());
+        write_managed_mod(&managed, &meta).unwrap();
+        assert_eq!(scan_mods(&mods, &managed).unwrap()[0].preview, meta.preview_url);
+        meta.local_preview_path = Some("/chosen.png".into());
+        write_managed_mod(&managed, &meta).unwrap();
+        assert_eq!(scan_mods(&mods, &managed).unwrap()[0].preview, meta.local_preview_path);
     }
 
     #[test]
