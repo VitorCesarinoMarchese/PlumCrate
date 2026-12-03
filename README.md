@@ -43,7 +43,7 @@ Browse your collection by photo, find a file by name, and choose which mods are 
 | Recover removed mods | Move managed mods to trash and review where they will go before restoring them. |
 | Make it yours | Choose light, dark, or system appearance, create a custom theme, and remember your game folders. |
 
-In **Folders**, select a loose package or script along with any companion files it needs. Choose **Review selected files**, check the paths, then choose **Manage selected files**. PlumCrate gives those files one switch and preserves their original locations in the game. Repeat for each mod you want to control separately.
+In **Folders**, select a loose package or script along with any companion files it needs. Choose **Review as one mod**, check the name and file paths, then choose **Manage as one mod**. PlumCrate gives those files one switch and preserves their original locations in the game. Repeat for each mod you want to control separately.
 
 ## Alpha release
 

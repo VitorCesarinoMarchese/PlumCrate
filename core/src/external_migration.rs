@@ -45,17 +45,26 @@ pub fn migrate_external_selection(
             "Choose each file once from the reviewed external group.",
         ));
     }
-    let name = selected
+    let name = selection_import_name(selected_files).ok_or_else(|| {
+        ManagerError::new(ErrorCode::InvalidPath, "Select at least one package or script file.")
+    })?;
+    migrate_files(managed_root, game_mods_dir, external_mod_key, name.to_owned(), selected_files)
+}
+
+/// The library name that a successful migration of this selection will display.
+pub fn selected_mod_display_name(files: &[String]) -> Option<String> {
+    let name = selection_import_name(files)?;
+    let detected = crate::metadata_names::detect_display_name(name);
+    Some(if detected.trim().is_empty() { name.to_owned() } else { detected })
+}
+
+fn selection_import_name(files: &[String]) -> Option<&str> {
+    let name = files
         .iter()
-        .find(|file| is_mod_file(file))
-        .and_then(|file| Path::new(file).file_name())
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| {
-            ManagerError::new(
-                ErrorCode::InvalidPath,
-                "Select at least one package or script file.",
-            )
-        })?;
+        .filter(|file| is_mod_file(file))
+        .min()
+        .and_then(|file| Path::new(file).file_name())?
+        .to_str()?;
     // A leading [Creator] groups loose files. Use the item title when it follows the tag.
     let item_name = name
         .trim_start()
@@ -64,13 +73,7 @@ pub fn migrate_external_selection(
         .map(|(_, title)| title.trim_start())
         .filter(|title| Path::new(title).extension().is_some())
         .unwrap_or(name);
-    migrate_files(
-        managed_root,
-        game_mods_dir,
-        external_mod_key,
-        item_name.to_owned(),
-        selected_files,
-    )
+    Some(item_name)
 }
 
 pub fn migrate_external_mod(
@@ -341,16 +344,19 @@ mod tests {
             fs::write(game.join(path), b"package").unwrap();
         }
         for (index, expected) in ["Dress", "Shirt"].iter().enumerate() {
+            let selected = &reviewed[index..=index];
+            let preview = super::selected_mod_display_name(selected).unwrap();
             let migrated = migrate_external_selection(
                 &managed,
                 &game,
                 "Creator",
                 &reviewed[index..],
-                &reviewed[index..=index],
+                selected,
             )
             .unwrap();
             let meta = read_managed_mod(&managed, &migrated.managed_mod_id).unwrap();
             assert_eq!(meta.effective_display_name(), *expected);
+            assert_eq!(meta.effective_display_name(), preview);
         }
     }
 

@@ -684,7 +684,12 @@ impl View {
                 }
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Your mods").size(32.0).strong().color(ui.visuals().text_color()));
-                    ui.label(RichText::new(format!("{} mods", catalog.visible.len())).size(14.0).color(ui.visuals().weak_text_color()));
+                    let count = if self.layout == LibraryLayout::Folders {
+                        self.folders.summary(catalog)
+                    } else {
+                        format!("{} mods", catalog.visible.len())
+                    };
+                    ui.label(RichText::new(count).size(14.0).color(ui.visuals().weak_text_color()));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some(c) = controls.as_deref_mut() { c.add_mods_button(ui, catalog); }
                         if ui.add_enabled(catalog.root.is_some() && !catalog.loading,
@@ -705,7 +710,7 @@ impl View {
                     for (filter, label) in [(ModFilter::All, "All"), (ModFilter::Installed, "On"), (ModFilter::Stored, "Off")] {
                         if ui.add(egui::Button::new(label).selected(catalog.installation_filter == filter)).on_hover_text(filter.label()).clicked() { catalog.set_filter(filter); }
                     }
-                    let select = ui.add(egui::Button::new(if self.selecting { "Done" } else { "Select" }).selected(self.selecting));
+                    let select = ui.add(egui::Button::new(if self.selecting { "Done" } else if self.layout == LibraryLayout::Folders { "Select mods" } else { "Select" }).selected(self.selecting));
                     self.stats.select_mode = Some(select.rect);
                     if select.clicked() {
                         self.selecting = !self.selecting;
@@ -1091,11 +1096,14 @@ impl View {
             plumcrate_core::mod_scan::ModSource::External => "External",
         };
         let state = if entry.enabled { "Installed" } else { "Stored" };
-        let count = entry.mod_files.len();
-        let mut subtitle = format!(
-            "{origin} · {count} {}",
-            if count == 1 { "mod file" } else { "mod files" }
-        );
+        let folder_view = self.layout == LibraryLayout::Folders;
+        let (count, unit) = if folder_view {
+            (entry.files.len(), "file")
+        } else {
+            (entry.mod_files.len(), "mod file")
+        };
+        let plural = if count == 1 { "" } else { "s" };
+        let mut subtitle = format!("{origin} · {count} {unit}{plural}");
         if entry.partially_installed {
             subtitle.push_str(" · Partially installed");
         }
@@ -1111,10 +1119,20 @@ impl View {
                     egui::Sense::click(),
                 );
                 let visuals = ui.style().interact_selectable(&response, selected);
-                if selected || response.hovered() || response.has_focus() {
-                    ui.painter().rect_filled(rect, 6.0, visuals.bg_fill);
+                let highlight = (!folder_view && selected) || response.hovered() || response.has_focus();
+                let fill = if folder_view && highlight {
+                    ui.visuals().widgets.hovered.weak_bg_fill
+                } else if highlight {
+                    visuals.bg_fill
+                } else {
+                    ui.visuals().panel_fill
+                };
+                if highlight {
+                    ui.painter().rect_filled(rect, 6.0, fill);
                 }
-                let fill = if selected || response.hovered() || response.has_focus() { visuals.bg_fill } else { ui.visuals().panel_fill };
+                if folder_view && ((selected && self.selecting) || response.has_focus()) {
+                    ui.painter().rect_stroke(rect.shrink(1.0), 6, egui::Stroke::new(1.0, ui.visuals().hyperlink_color), egui::StrokeKind::Inside);
+                }
                 text_on_fill(ui, fill);
                 let inner = rect.shrink2(egui::vec2(12.0, if compact {4.0} else {10.0}));
                 let thumbnail =
@@ -1144,14 +1162,14 @@ impl View {
                     )
                     .truncate(),
                 );
-                let secondary = if selected {
+                let secondary = if selected && !folder_view {
                     ui.visuals().selection.stroke.color
                 } else {
                     ui.visuals().weak_text_color()
                 };
                 row.allocate_ui_with_layout(egui::vec2(row.available_width(), 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if !self.selecting && !catalog.loading {
-                        browse_requested = ui.link(RichText::new("Browse files").size(12.0)).clicked();
+                        browse_requested = ui.link(RichText::new("Browse files").size(12.0).underline()).clicked();
                     }
                     ui.add(egui::Label::new(RichText::new(subtitle).size(12.0).color(secondary)).truncate());
                 });
@@ -1168,6 +1186,9 @@ impl View {
                         |ui| mod_switch(ui, entry.enabled, &entry.name)).inner;
                     if self.stats.first_toggle.is_none() { self.stats.first_toggle = Some(toggle.rect); }
                     toggle_requested = toggle.clicked();
+                    if folder_view {
+                        status.label(if entry.partially_installed { "Partial" } else if entry.enabled { "On" } else { "Off" });
+                    }
                 } else {
                     status.label(RichText::new(state).size(12.0).color(secondary));
                 }
@@ -2166,21 +2187,30 @@ mod tests {
             frame(&mut view, click(pos));
             output = frame(&mut view, vec![]);
         }
-        for label in ["On mod", "Off bundle", "loose.package", "cover.png"] {
+        for label in ["2 managed mods · 2 loose files", "Select mods", "On mod", "Off bundle", "Managed · 2 files", "loose.package", "cover.png"] {
             assert!(position(&output, label).is_some(), "{label} should be visible");
+        }
+        for label in ["On", "Off"] {
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::epaint::Shape::Text(text) if text.galley.text() == label
+                    && text.visual_bounding_rect().center().x > 900.0)),
+                "each folder switch needs a visible {label} state");
         }
         assert_eq!(view.stats.missing_photos, 2, "a preview per managed mod");
         assert!(view.stats.first_toggle.is_some());
+        let original_position = position(&output, "cover.png").unwrap();
         for label in ["loose.package", "cover.png"] {
             frame(&mut view, click(position(&output, label).unwrap()));
             output = frame(&mut view, vec![]);
         }
+        assert!((position(&output, "cover.png").unwrap().y - original_position.y).abs() < 1.0,
+            "file rows stay in place when selection actions appear");
         assert!(position(&output, "2 files selected").is_some());
         frame(&mut view, click(position(&output, "Shoes").unwrap()));
         output = frame(&mut view, vec![]);
         assert!(position(&output, "On mod").is_none());
         assert!(position(&output, "loose.package").is_none());
-        frame(&mut view, click(position(&output, "Review selected files").unwrap()));
+        frame(&mut view, click(position(&output, "Review as one mod").unwrap()));
         frame(&mut view, vec![]);
         output = frame(&mut view, vec![]);
         for path in ["Clothes/Shoes/loose.package", "Clothes/Shoes/cover.png"] {
