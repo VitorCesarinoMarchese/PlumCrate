@@ -73,6 +73,17 @@ fn fixture_child() {
             )
             .unwrap();
         }
+        "move_mod" => {
+            let id = fs::read_to_string(root.join("move-id")).unwrap();
+            let review = crate::game_folders::review_move(
+                &managed,
+                &root.join("Mods"),
+                &id,
+                Path::new("Moved"),
+            )
+            .unwrap();
+            crate::game_folders::apply_move(&review).unwrap();
+        }
         "restore" | "managed-restore" => {
             let entry = if action == "managed-restore" {
                 fs::read_to_string(root.join("restore-entry")).unwrap()
@@ -224,6 +235,11 @@ fn sigkill_recovers_import_migration_and_restore() {
         ("restore", 3, false),
         ("managed-restore", 1, false),
         ("managed-restore", 2, false),
+        ("move_mod", 1, false),
+        ("move_mod", 2, false),
+        ("move_mod", 3, false),
+        ("move_mod", 4, false),
+        ("move_mod", 5, false),
         ("migration", 2, true),
     ] {
         let temp = tempfile::tempdir().unwrap();
@@ -275,6 +291,26 @@ fn sigkill_recovers_import_migration_and_restore() {
             )
             .unwrap();
         }
+        let managed_before = if action == "move_mod" {
+            let managed = root.join("managed");
+            let game = root.join("Mods");
+            fs::write(root.join("source/preview.png"), b"preview original").unwrap();
+            fs::create_dir(game.join("Moved")).unwrap();
+            let metadata = crate::managed_storage::create_managed_mod(
+                &managed,
+                crate::managed_storage::ImportRequest {
+                    name: "Moved bundle".into(),
+                    slug: None,
+                    source_dir: root.join("source"),
+                },
+            )
+            .unwrap();
+            crate::toggle::apply_toggle(&managed, &game, &metadata.mod_id, true).unwrap();
+            fs::write(root.join("move-id"), &metadata.mod_id).unwrap();
+            Some(snapshot(&managed.join("mods")))
+        } else {
+            None
+        };
         let mut before = ["source", "Mods", "Trash"].map(|dir| snapshot(&root.join(dir)));
         let mut child = Child(
             command(root, action)
@@ -333,6 +369,19 @@ fn sigkill_recovers_import_migration_and_restore() {
             before, after,
             "{action} step {step}: original bytes and symlinks must survive"
         );
+        let mods = root.join("managed/mods");
+        if let Some(managed_before) = managed_before {
+            assert_eq!(
+                snapshot(&mods),
+                managed_before,
+                "move step {step}: the ownership record must be rolled back with the links"
+            );
+        } else {
+            assert!(
+                !mods.exists() || fs::read_dir(mods).unwrap().next().is_none(),
+                "No interrupted bundle may remain published"
+            );
+        }
         assert_eq!(
             fs::read(root.join("outside.package")).unwrap(),
             b"outside original"
@@ -387,11 +436,6 @@ fn sigkill_recovers_import_migration_and_restore() {
                 root.join("outside.package")
             );
         }
-        let mods = root.join("managed/mods");
-        assert!(
-            !mods.exists() || fs::read_dir(mods).unwrap().next().is_none(),
-            "No interrupted bundle may remain published"
-        );
         println!("PASS SIGKILL {action} checkpoint {step}, replacement={replacement}: fresh-process recovery, original bytes, links, trash index, and writer lock");
     }
 }

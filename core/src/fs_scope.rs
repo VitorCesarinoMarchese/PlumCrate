@@ -596,7 +596,15 @@ pub fn create_directory(path: &Path) -> Result<(), ManagerError> {
             false,
         )?;
         if unsafe { libc::mkdirat(parent.file.as_raw_fd(), name.as_ptr(), 0o700) } < 0 {
-            return Err(io_error(std::io::Error::last_os_error()));
+            let error = std::io::Error::last_os_error();
+            return Err(if error.kind() == std::io::ErrorKind::AlreadyExists {
+                ManagerError::new(
+                    ErrorCode::PathCollision,
+                    format!("Path already exists: {}", path.display()),
+                )
+            } else {
+                io_error(error)
+            });
         }
         parent.file.sync_all().map_err(io_error)
     }

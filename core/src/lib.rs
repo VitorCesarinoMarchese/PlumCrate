@@ -8,6 +8,7 @@ pub mod curseforge_details;
 pub mod error;
 pub mod external_migration;
 pub mod fs_scope;
+pub mod game_folders;
 pub mod lifecycle;
 pub mod link_ownership;
 pub mod managed_storage;

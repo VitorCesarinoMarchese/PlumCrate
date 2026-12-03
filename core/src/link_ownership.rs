@@ -27,7 +27,7 @@ impl Placement {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkRecord {
     pub version: u32,
@@ -67,14 +67,14 @@ pub(crate) fn project<'a>(
         if let Some(first) = files.first() {
             shared = Path::new(first).parent().unwrap();
             for file in &files[1..] {
-                while !Path::new(file).starts_with(shared) {
+                while !Path::new(file).parent().unwrap().starts_with(shared) {
                     shared = shared.parent().unwrap();
                 }
             }
         }
     }
     let mut destinations = HashSet::new();
-    files
+    let files = files
         .iter()
         .map(|source| {
             let tail = Path::new(source).strip_prefix(shared).unwrap();
@@ -93,7 +93,20 @@ pub(crate) fn project<'a>(
                 recorded: false,
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    for file in &files {
+        if let Some(parent) = Path::new(&file.destination)
+            .ancestors()
+            .skip(1)
+            .find(|parent| destinations.contains(parent.to_str().unwrap()))
+        {
+            return Err(ManagerError::new(
+                ErrorCode::PathCollision,
+                format!("Bundle file {} also maps to a directory", parent.display()),
+            ));
+        }
+    }
+    Ok(files)
 }
 
 pub fn record_path(root: &Path, id: &str, game: &Path) -> Result<PathBuf, ManagerError> {
@@ -281,16 +294,21 @@ pub(crate) fn owned_target(
     if !file.recorded {
         return Ok(None);
     }
-    fs_scope::ensure_no_symlink_parents(game, Path::new(&file.destination))?;
-    let destination = game.join(&file.destination);
     let expected = target(root, id, file.source)?;
+    matching_target(game, &file.destination, &expected)
+}
+
+pub(crate) fn matching_target(
+    game: &Path,
+    relative: &str,
+    expected: &Path,
+) -> Result<Option<PathBuf>, ManagerError> {
+    fs_scope::ensure_no_symlink_parents(game, Path::new(relative))?;
+    let destination = game.join(relative);
     match fs::read_link(&destination) {
         Ok(actual) => {
             let resolved = destination.parent().unwrap().join(&actual);
-            Ok(
-                (fs_scope::normalize(&resolved) == fs_scope::normalize(&expected))
-                    .then_some(actual),
-            )
+            Ok((fs_scope::normalize(&resolved) == fs_scope::normalize(expected)).then_some(actual))
         }
         Err(e)
             if matches!(
