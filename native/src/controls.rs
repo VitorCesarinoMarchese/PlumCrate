@@ -92,6 +92,16 @@ fn game_folder_label(folder: &std::path::Path) -> String {
         format!("Mods/{}", folder.display())
     }
 }
+
+pub(crate) fn move_blocker(entry: &plumcrate_core::mod_scan::ScannedMod) -> Option<&'static str> {
+    if entry.has_unowned_links {
+        Some("Resolve unmanaged links in Mods and refresh before moving.")
+    } else if entry.partially_installed {
+        Some("Disable the remaining links or repair this mod before moving.")
+    } else {
+        None
+    }
+}
 enum PickPurpose {
     Import(Identity, bool),
     GameFolder,
@@ -1008,12 +1018,8 @@ impl Controls {
                 let Some(entry) = catalog.selected_mod().filter(|entry| entry.id.is_some()) else {
                     return;
                 };
-                if entry.has_unowned_links {
-                    self.error = Some("This mod has unmanaged links in Mods. Resolve them and refresh the library before moving it.".into());
-                    return;
-                }
-                if entry.partially_installed {
-                    self.error = Some("This mod is partially installed. Disable its remaining links or repair it before moving.".into());
+                if let Some(reason) = move_blocker(entry) {
+                    self.error = Some(reason.into());
                     return;
                 }
                 let current = crate::catalog::bundle_folder(entry.game_paths.as_deref().unwrap_or(&entry.files));
@@ -1271,7 +1277,9 @@ impl Controls {
                                 ui.close();
                                 self.dialog = Some(Dialog::Rename(identity, entry.name.clone()))
                             }
-                            if ui.add_enabled(!self.busy(), egui::Button::new("Move to folder…")).clicked() {
+                            if let Some(reason) = move_blocker(entry) {
+                                ui.label(reason);
+                            } else if ui.add_enabled(!self.busy(), egui::Button::new("Move to folder…")).clicked() {
                                 ui.close();
                                 self.choose_game_mod_folder(catalog, false);
                             }

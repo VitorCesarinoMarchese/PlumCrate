@@ -415,6 +415,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn blocked_managed_row_explains_why_it_cannot_move() {
+        let fixture = tempfile::tempdir().unwrap();
+        let mut catalog = Catalog::default();
+        let generation = catalog.begin_scan(fixture.path().join("game"));
+        let entry = serde_json::from_value(serde_json::json!({
+            "key":"Coat", "id":"coat", "name":"Coat", "files":["Coat.package"],
+            "mod_files":["Coat.package"], "source":"managed", "enabled":true,
+            "has_unowned_links":true, "group_path":["Coat"], "preview":null
+        })).unwrap();
+        catalog.accept_scan(generation, Ok(vec![entry]));
+        catalog.select(0);
+        let ctx = egui::Context::default();
+        super::super::setup(&ctx);
+        let mut controls = Controls::new(
+            fixture.path().join("managed"), fixture.path().into(),
+            crate::settings::Settings::default(), || {},
+        ).unwrap();
+        let mut view = View { layout: super::super::LibraryLayout::Folders, ..Default::default() };
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            controls.mod_menu(ui, &catalog);
+            view.library_folders(ui, &mut catalog, Some(&mut controls));
+        });
+        output.textures_delta.clear();
+        let has_label = |label: &str| output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::epaint::Shape::Text(text) if text.galley.text() == label)
+        });
+        assert!(has_label("Move unavailable"));
+        assert!(has_label("Resolve unmanaged links in Mods and refresh before moving."));
+        assert!(!has_label("Move to…"));
+        assert!(!has_label("Move to folder…"));
+    }
+
+    #[test]
     fn reveals_a_new_empty_folder_during_a_search() {
         let mut catalog = Catalog::default();
         let generation = catalog.begin_scan("/fixture".into());

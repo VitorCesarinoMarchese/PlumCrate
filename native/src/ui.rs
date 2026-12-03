@@ -1177,11 +1177,14 @@ impl View {
                     if !self.selecting && !catalog.loading {
                         browse_requested = ui.link(RichText::new("Browse files").size(12.0).underline()).clicked();
                         if folder_view && entry.id.is_some() {
+                            let reason = crate::controls::move_blocker(entry);
+                            let (label, accessible_label) = match reason {
+                                Some(reason) => ("Move unavailable", format!("Why {} cannot move. {reason}", entry.name)),
+                                None => ("Move to…", format!("Move {} to folder", entry.name)),
+                            };
                             let ready = controls.as_ref().is_some_and(|c| !c.busy());
-                            let action = ui.add_enabled(ready, egui::Link::new(RichText::new("Move to…").size(12.0).underline()));
-                            action.widget_info(|| egui::WidgetInfo::labeled(
-                                egui::WidgetType::Link, ready, format!("Move {} to folder", entry.name),
-                            ));
+                            let action = ui.add_enabled(ready, egui::Link::new(RichText::new(label).size(12.0).underline()));
+                            action.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, ready, accessible_label.as_str()));
                             move_requested = action.clicked();
                         }
                     }
