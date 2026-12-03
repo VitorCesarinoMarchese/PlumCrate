@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{ErrorCode, ManagerError};
-use crate::toggle::IssueEvent;
+use crate::{link_ownership, toggle::IssueEvent};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -43,7 +43,7 @@ pub fn uninstall_managed_mod(
     mod_id: &str,
 ) -> Result<UninstallResult, ManagerError> {
     let _guard = crate::operation::acquire(managed_root)?;
-    crate::managed_storage::read_managed_mod(managed_root, mod_id)?;
+    let metadata = crate::managed_storage::read_managed_mod(managed_root, mod_id)?;
     let mod_root = managed_root.join("mods").join(mod_id);
     let mut instances = vec![];
     let records = mod_root.join("links");
@@ -57,33 +57,28 @@ pub fn uninstall_managed_mod(
             if path.extension().and_then(|v| v.to_str()) != Some("json") {
                 continue;
             }
-            if fs::symlink_metadata(&path)
-                .map_err(crate::fs_scope::io_error)?
-                .file_type()
-                .is_symlink()
+            let record = link_ownership::read_file(&path)?;
+            let instance = record.instance_root.ok_or_else(|| {
+                ManagerError::new(ErrorCode::InvalidPath, "Missing ownership instance")
+            })?;
+            if !matches!(record.version, 2 | 3)
+                || record.mod_id != mod_id
+                || !instance.is_absolute()
+                || path != link_ownership::record_path_for_instance(managed_root, mod_id, &instance)?
             {
-                return Err(ManagerError::new(
-                    ErrorCode::InvalidPath,
-                    "Ownership record is a symlink",
-                ));
-            }
-            let record: crate::link_ownership::LinkRecord =
-                serde_json::from_slice(&fs::read(&path).map_err(crate::fs_scope::io_error)?)
-                    .map_err(|e| ManagerError::new(ErrorCode::InvalidPath, e.to_string()))?;
-            if record.version != 2 || record.mod_id != mod_id {
                 return Err(ManagerError::new(
                     ErrorCode::InvalidPath,
                     "Ownership record mismatch",
                 ));
             }
-            let instance = record.instance_root.ok_or_else(|| {
-                ManagerError::new(ErrorCode::InvalidPath, "Missing ownership instance")
-            })?;
             instances.push(instance);
         }
     }
-    if mod_root.join("links.json").is_file() && !instances.contains(&game_mods_dir.to_path_buf()) {
-        instances.push(game_mods_dir.to_path_buf());
+    if mod_root.join("links.json").is_file() {
+        let instance = game_mods_dir.canonicalize().unwrap_or_else(|_| game_mods_dir.to_path_buf());
+        if !instances.contains(&instance) {
+            instances.push(instance);
+        }
     }
     let mut issues = vec![];
     let mut removals = vec![];
@@ -95,17 +90,15 @@ pub fn uninstall_managed_mod(
             ));
             continue;
         }
-        let record = crate::link_ownership::read(managed_root, mod_id, &instance)?;
-        for rel in record.links {
-            if !crate::fs_scope::exists(&instance.join(&rel)) {
+        let installation = link_ownership::installation(managed_root, &instance, &metadata)?;
+        for file in installation.files.into_iter().filter(|file| file.recorded) {
+            if !crate::fs_scope::exists(&instance.join(&file.destination)) {
                 continue;
             }
-            if crate::link_ownership::owned(managed_root, mod_id, &instance, &rel)? {
-                let target =
-                    fs::read_link(instance.join(&rel)).map_err(crate::fs_scope::io_error)?;
-                removals.push((instance.clone(), rel, target));
+            if let Some(target) = link_ownership::owned_target(managed_root, mod_id, &instance, &file)? {
+                removals.push((instance.clone(), file.destination, target));
             } else {
-                issues.push(issue_for_skipped_link(&rel, "Target replaced"));
+                issues.push(issue_for_skipped_link(&file.destination, "Target replaced"));
             }
         }
     }

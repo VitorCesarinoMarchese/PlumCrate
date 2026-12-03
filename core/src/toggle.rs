@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use crate::error::{ErrorCode, ManagerError};
 use crate::managed_storage::read_managed_mod;
 use crate::{fs_scope, link_ownership};
+use link_ownership::{Installation, Placement};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct IssueEvent {
@@ -45,13 +46,23 @@ pub fn dry_run_toggle(
     mod_id: &str,
     target_enabled: bool,
 ) -> Result<DryRunResult, ManagerError> {
-    plan_toggle(managed_root, game_mods_dir, mod_id, target_enabled, &mut None)
+    let metadata = read_managed_mod(managed_root, mod_id)?;
+    let installation = link_ownership::installation(managed_root, game_mods_dir, &metadata)?;
+    plan_toggle(
+        managed_root,
+        game_mods_dir,
+        mod_id,
+        &installation,
+        target_enabled,
+        &mut None,
+    )
 }
 
 fn plan_toggle(
     managed_root: &Path,
     game_mods_dir: &Path,
     mod_id: &str,
+    installation: &Installation<'_>,
     target_enabled: bool,
     hashes: &mut Option<HashMap<String, PathBuf>>,
 ) -> Result<DryRunResult, ManagerError> {
@@ -67,24 +78,13 @@ fn plan_toggle(
     }
 
     if target_enabled {
-        let meta = read_managed_mod(managed_root, mod_id)?;
         let existing_hashes = hashes.get_or_insert_with(|| collect_hashes(game_mods_dir));
 
-        let mut recorded_links = None;
-        for rel in meta.files {
-            let src = managed_root
-                .join("mods")
-                .join(mod_id)
-                .join("files")
-                .join(&rel);
-            let dst = game_mods_dir.join(&rel);
-            let rel_dst = rel_path_for_issue(&dst, game_mods_dir);
-
-            fs_scope::ensure_no_symlink_parents(game_mods_dir, Path::new(&rel))?;
-            fs_scope::ensure_no_symlink_parents(
-                managed_root,
-                &PathBuf::from("mods").join(mod_id).join("files").join(&rel),
-            )?;
+        for file in &installation.files {
+            let rel_dst = file.destination.clone();
+            let dst = game_mods_dir.join(&rel_dst);
+            let src = link_ownership::target(managed_root, mod_id, file.source)?;
+            fs_scope::ensure_no_symlink_parents(game_mods_dir, Path::new(&rel_dst))?;
             let source_meta = fs::symlink_metadata(&src).map_err(|_| {
                 ManagerError::new(
                     ErrorCode::NotFound,
@@ -98,16 +98,14 @@ fn plan_toggle(
                 ));
             }
             if fs_scope::exists(&dst) {
-                let links = match &mut recorded_links {
-                    Some(links) => links,
-                    slot @ None => slot.insert(match link_ownership::read(managed_root, mod_id, game_mods_dir) {
-                        Ok(record) => record.links.into_iter().collect::<std::collections::HashSet<_>>(),
-                        Err(error) if error.code == ErrorCode::NotFound => Default::default(),
-                        Err(error) => return Err(error),
-                    }),
-                };
-                if links.contains(&rel) && link_ownership::owned(managed_root, mod_id, game_mods_dir, &rel)? {
-                    operations.push(DryRunOp { action: "keep_symlink".into(), path: rel_dst, reason: None });
+                if link_ownership::owned_target(managed_root, mod_id, game_mods_dir, file)?
+                    .is_some()
+                {
+                    operations.push(DryRunOp {
+                        action: "keep_symlink".into(),
+                        path: rel_dst,
+                        reason: None,
+                    });
                     continue;
                 }
                 can_apply = false;
@@ -147,26 +145,22 @@ fn plan_toggle(
             });
         }
     } else {
-        let sidecar = link_ownership::read(managed_root, mod_id, game_mods_dir)?;
-        for rel in sidecar.links {
-            let dst = game_mods_dir.join(&rel);
-            let rel_dst = rel_path_for_issue(&dst, game_mods_dir);
+        if installation.record.is_none() {
+            return Err(ManagerError::new(
+                ErrorCode::NotFound,
+                "No ownership record",
+            ));
+        }
+        for file in installation.files.iter().filter(|file| file.recorded) {
+            let rel_dst = file.destination.clone();
+            let dst = game_mods_dir.join(&rel_dst);
 
-            fs_scope::ensure_no_symlink_parents(game_mods_dir, Path::new(&rel))?;
+            fs_scope::ensure_no_symlink_parents(game_mods_dir, Path::new(&rel_dst))?;
             if !fs_scope::exists(&dst) {
                 continue;
             }
 
-            let meta = fs::symlink_metadata(&dst).map_err(|e| {
-                ManagerError::new(
-                    ErrorCode::IoError,
-                    format!("symlink metadata failed {}: {e}", dst.display()),
-                )
-            })?;
-
-            if !meta.file_type().is_symlink()
-                || !link_ownership::owned(managed_root, mod_id, game_mods_dir, &rel)?
-            {
+            if link_ownership::owned_target(managed_root, mod_id, game_mods_dir, file)?.is_none() {
                 operations.push(DryRunOp {
                     action: "skip".to_string(),
                     path: rel_dst.clone(),
@@ -226,7 +220,16 @@ fn apply_with_hashes(
     hashes: &mut Option<HashMap<String, PathBuf>>,
 ) -> Result<ApplyResult, ManagerError> {
     let _guard = crate::operation::acquire(managed_root)?;
-    let dry = plan_toggle(managed_root, game_mods_dir, mod_id, target_enabled, hashes)?;
+    let metadata = read_managed_mod(managed_root, mod_id)?;
+    let installation = link_ownership::installation(managed_root, game_mods_dir, &metadata)?;
+    let dry = plan_toggle(
+        managed_root,
+        game_mods_dir,
+        mod_id,
+        &installation,
+        target_enabled,
+        hashes,
+    )?;
 
     if !dry.can_apply {
         return Ok(ApplyResult {
@@ -239,10 +242,11 @@ fn apply_with_hashes(
         managed_root,
         if target_enabled { "enable" } else { "disable" },
     )?;
-    if let Err(error) = apply_toggle_transaction(
+    if let Err(error) = apply_installation(
         managed_root,
         game_mods_dir,
         mod_id,
+        installation,
         target_enabled,
         &dry,
         &mut transaction,
@@ -266,79 +270,80 @@ pub(crate) fn apply_toggle_transaction(
     dry: &DryRunResult,
     transaction: &mut crate::operation::Transaction,
 ) -> Result<(), ManagerError> {
-    if target_enabled {
-        let mut links: Vec<String> = vec![];
-        for op in &dry.operations {
-            if op.action == "keep_symlink" {
-                if !link_ownership::owned(managed_root, mod_id, game_mods_dir, &op.path)? {
-                    return Err(ManagerError::new(
-                        ErrorCode::ExternalLink,
-                        "Existing enabled link changed",
-                    ));
+    let metadata = read_managed_mod(managed_root, mod_id)?;
+    let installation = link_ownership::installation(managed_root, game_mods_dir, &metadata)?;
+    apply_installation(
+        managed_root,
+        game_mods_dir,
+        mod_id,
+        installation,
+        target_enabled,
+        dry,
+        transaction,
+    )
+}
+
+fn apply_installation(
+    managed_root: &Path,
+    game_mods_dir: &Path,
+    mod_id: &str,
+    installation: Installation<'_>,
+    target_enabled: bool,
+    dry: &DryRunResult,
+    transaction: &mut crate::operation::Transaction,
+) -> Result<(), ManagerError> {
+    let operations: HashMap<_, _> = dry
+        .operations
+        .iter()
+        .map(|op| (op.path.as_str(), op.action.as_str()))
+        .collect();
+    let mut links = Vec::new();
+    for file in installation.files {
+        let rel = Path::new(&file.destination);
+        match operations.get(file.destination.as_str()).copied() {
+            Some("create_symlink") => {
+                let source = link_ownership::target(managed_root, mod_id, file.source)?;
+                transaction.create_link(game_mods_dir, rel, &source)?;
+                links.push(file.destination);
+            }
+            Some("keep_symlink" | "remove_symlink") => {
+                let raw_target =
+                    link_ownership::owned_target(managed_root, mod_id, game_mods_dir, &file)?
+                        .ok_or_else(|| {
+                            ManagerError::new(
+                                ErrorCode::ExternalLink,
+                                format!("Link target changed: {}", rel.display()),
+                            )
+                        })?;
+                if target_enabled {
+                    links.push(file.destination);
+                } else {
+                    transaction.remove_link(game_mods_dir, rel, &raw_target)?;
                 }
-                links.push(op.path.clone());
-                continue;
             }
-            if op.action != "create_symlink" {
-                continue;
+            _ if !target_enabled && file.recorded && fs_scope::exists(&game_mods_dir.join(rel)) => {
+                links.push(file.destination);
             }
-
-            let rel = PathBuf::from(&op.path);
-            let src = link_ownership::target(managed_root, mod_id, &op.path)?;
-            transaction.create_link(game_mods_dir, &rel, &src)?;
-            links.push(rel.to_string_lossy().replace('\\', "/"));
-        }
-
-        link_ownership::write_transactional(
-            managed_root,
-            mod_id,
-            game_mods_dir,
-            links.clone(),
-            transaction,
-        )?;
-    } else {
-        for op in &dry.operations {
-            if op.action != "remove_symlink" {
-                continue;
-            }
-
-            let raw_target =
-                fs::read_link(game_mods_dir.join(&op.path)).map_err(fs_scope::io_error)?;
-            if !link_ownership::owned(managed_root, mod_id, game_mods_dir, &op.path)? {
-                return Err(ManagerError::new(
-                    ErrorCode::ExternalLink,
-                    "Link target changed",
-                ));
-            }
-            transaction.remove_link(game_mods_dir, Path::new(&op.path), &raw_target)?;
-        }
-
-        let record = link_ownership::read(managed_root, mod_id, game_mods_dir)?;
-        let is_instance = record.instance_root.is_some();
-        let unresolved = record
-            .links
-            .into_iter()
-            .filter(|rel| fs_scope::exists(&game_mods_dir.join(rel)))
-            .collect();
-        if is_instance {
-            link_ownership::write_transactional(
-                managed_root,
-                mod_id,
-                game_mods_dir,
-                unresolved,
-                transaction,
-            )?;
+            _ => {}
         }
     }
 
+    let (is_instance, placement) = installation
+        .record
+        .map_or((false, Placement::Original), |record| {
+            (record.instance_root.is_some(), record.placement)
+        });
+    if target_enabled || is_instance {
+        link_ownership::write_placement(
+            managed_root,
+            mod_id,
+            game_mods_dir,
+            placement,
+            links,
+            transaction,
+        )?;
+    }
     Ok(())
-}
-
-fn rel_path_for_issue(path: &Path, root: &Path) -> String {
-    path.strip_prefix(root)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .replace('\\', "/")
 }
 
 fn file_hash(path: &Path) -> Result<String, ManagerError> {

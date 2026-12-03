@@ -1,13 +1,32 @@
 use crate::{
     error::{ErrorCode, ManagerError},
     fs_scope,
+    managed_storage::{read_managed_mod, ModMetadata},
+    operation::Transaction,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
 };
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", content = "path", rename_all = "camelCase")]
+pub enum Placement {
+    #[default]
+    Original,
+    Root,
+    Folder(String),
+}
+
+impl Placement {
+    fn is_original(&self) -> bool {
+        *self == Self::Original
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkRecord {
@@ -16,11 +35,81 @@ pub struct LinkRecord {
     pub mod_id: String,
     #[serde(default)]
     pub instance_root: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Placement::is_original")]
+    pub placement: Placement,
     pub links: Vec<String>,
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct InstallPath<'a> {
+    pub source: &'a str,
+    pub destination: String,
+    pub recorded: bool,
+}
+
+pub(crate) fn project<'a>(
+    files: &'a [String],
+    placement: &Placement,
+) -> Result<Vec<InstallPath<'a>>, ManagerError> {
+    let folder = match placement {
+        Placement::Original | Placement::Root => Path::new(""),
+        Placement::Folder(folder) => {
+            let folder = Path::new(folder);
+            fs_scope::relative(folder)?;
+            folder
+        }
+    };
+    for file in files {
+        fs_scope::relative(Path::new(file))?;
+    }
+    let mut shared = Path::new("");
+    if !placement.is_original() {
+        if let Some(first) = files.first() {
+            shared = Path::new(first).parent().unwrap();
+            for file in &files[1..] {
+                while !Path::new(file).starts_with(shared) {
+                    shared = shared.parent().unwrap();
+                }
+            }
+        }
+    }
+    let mut destinations = HashSet::new();
+    files
+        .iter()
+        .map(|source| {
+            let tail = Path::new(source).strip_prefix(shared).unwrap();
+            let path: PathBuf = folder.join(tail).components().collect();
+            fs_scope::relative(&path)?;
+            let destination = path.to_string_lossy().into_owned();
+            if !destinations.insert(destination.clone()) {
+                return Err(ManagerError::new(
+                    ErrorCode::PathCollision,
+                    format!("Multiple bundle files map to {destination}"),
+                ));
+            }
+            Ok(InstallPath {
+                source,
+                destination,
+                recorded: false,
+            })
+        })
+        .collect()
+}
+
 pub fn record_path(root: &Path, id: &str, game: &Path) -> Result<PathBuf, ManagerError> {
+    record_path_for_instance(
+        root,
+        id,
+        &fs::canonicalize(game).map_err(fs_scope::io_error)?,
+    )
+}
+
+pub(crate) fn record_path_for_instance(
+    root: &Path,
+    id: &str,
+    canonical: &Path,
+) -> Result<PathBuf, ManagerError> {
     fs_scope::component(id)?;
-    let canonical = fs::canonicalize(game).map_err(fs_scope::io_error)?;
     let key = format!(
         "{:x}",
         Sha256::digest(canonical.as_os_str().as_encoded_bytes())
@@ -32,111 +121,184 @@ pub fn record_path(root: &Path, id: &str, game: &Path) -> Result<PathBuf, Manage
     fs_scope::ensure_no_symlink_parents(root, &rel)?;
     Ok(root.join(rel))
 }
-pub fn read(root: &Path, id: &str, game: &Path) -> Result<LinkRecord, ManagerError> {
-    let p = record_path(root, id, game)?;
-    let legacy = root.join("mods").join(id).join("links.json");
-    let path = if fs_scope::exists(&p) { p } else { legacy };
-    fs_scope::ensure_no_symlink_parents(root, path.strip_prefix(root).unwrap())?;
-    if fs::symlink_metadata(&path)
-        .map_err(|_| ManagerError::new(ErrorCode::NotFound, "No ownership record"))?
-        .file_type()
-        .is_symlink()
-    {
+
+pub(crate) fn read_file(path: &Path) -> Result<LinkRecord, ManagerError> {
+    let kind = fs::symlink_metadata(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => {
+            ManagerError::new(ErrorCode::NotFound, "No ownership record")
+        }
+        _ => fs_scope::io_error(e),
+    })?;
+    if !kind.is_file() {
         return Err(ManagerError::new(
             ErrorCode::InvalidPath,
-            "Ownership record is a symlink",
+            "Ownership record must be a regular file",
         ));
     }
-    let record: LinkRecord = serde_json::from_slice(&fs::read(&path).map_err(fs_scope::io_error)?)
-        .map_err(|e| ManagerError::new(ErrorCode::InvalidPath, e.to_string()))?;
-    if !matches!(record.version, 1 | 2)
-        || record.mod_id != id
-        || record
-            .instance_root
-            .as_ref()
-            .is_some_and(|r| fs::canonicalize(game).ok().as_ref() != Some(r))
-    {
-        return Err(ManagerError::new(
-            ErrorCode::InvalidPath,
-            "Ownership identity mismatch",
-        ));
-    }
-    if (record.version == 2) != record.instance_root.is_some() {
-        return Err(ManagerError::new(
-            ErrorCode::InvalidPath,
-            "Ownership format mismatch",
-        ));
-    }
-    let metadata = crate::managed_storage::read_managed_mod(root, id)?;
-    for rel in &record.links {
-        fs_scope::relative(Path::new(rel))?;
-        if !metadata.files.contains(rel) {
+    serde_json::from_slice(&fs::read(path).map_err(fs_scope::io_error)?)
+        .map_err(|e| ManagerError::new(ErrorCode::InvalidPath, e.to_string()))
+}
+
+pub(crate) struct Installation<'a> {
+    pub record: Option<LinkRecord>,
+    pub files: Vec<InstallPath<'a>>,
+}
+
+pub(crate) fn installation<'a>(
+    root: &Path,
+    game: &Path,
+    meta: &'a ModMetadata,
+) -> Result<Installation<'a>, ManagerError> {
+    let canonical = fs::canonicalize(game).map_err(fs_scope::io_error)?;
+    installation_for_instance(root, &canonical, meta)
+}
+
+pub(crate) fn installation_for_instance<'a>(
+    root: &Path,
+    canonical: &Path,
+    meta: &'a ModMetadata,
+) -> Result<Installation<'a>, ManagerError> {
+    let path = record_path_for_instance(root, &meta.mod_id, canonical)?;
+    let record = match read_file(&path) {
+        Err(error) if error.code == ErrorCode::NotFound => {
+            let legacy = root.join("mods").join(&meta.mod_id).join("links.json");
+            match read_file(&legacy) {
+                Ok(record) => Some(record),
+                Err(error) if error.code == ErrorCode::NotFound => None,
+                Err(error) => return Err(error),
+            }
+        }
+        other => Some(other?),
+    };
+
+    let mut files = if let Some(record) = &record {
+        let instance = record.instance_root.as_deref();
+        let original = record.placement.is_original();
+        let valid = match record.version {
+            1 => instance.is_none() && original,
+            2 => instance == Some(canonical) && original,
+            3 => instance == Some(canonical) && !original,
+            _ => false,
+        };
+        if record.mod_id != meta.mod_id || !valid {
             return Err(ManagerError::new(
                 ErrorCode::InvalidPath,
-                "Ownership path is absent from managed manifest",
+                "Ownership record does not match this mod and game",
+            ));
+        }
+        project(&meta.files, &record.placement)?
+    } else {
+        project(&meta.files, &Placement::Original)?
+    };
+
+    if let Some(record) = &record {
+        let mut links: HashSet<&str> = record.links.iter().map(String::as_str).collect();
+        for file in &mut files {
+            file.recorded = links.remove(file.destination.as_str());
+        }
+        if !links.is_empty() {
+            return Err(ManagerError::new(
+                ErrorCode::InvalidPath,
+                "Ownership path is absent from the game installation paths",
             ));
         }
     }
-    Ok(record)
+    Ok(Installation { record, files })
 }
+
+pub fn read(root: &Path, id: &str, game: &Path) -> Result<LinkRecord, ManagerError> {
+    let metadata = read_managed_mod(root, id)?;
+    installation(root, game, &metadata)?
+        .record
+        .ok_or_else(|| ManagerError::new(ErrorCode::NotFound, "No ownership record"))
+}
+
+fn record_contents(
+    id: &str,
+    game: &Path,
+    placement: Placement,
+    links: Vec<String>,
+) -> Result<Vec<u8>, ManagerError> {
+    let record = LinkRecord {
+        version: if placement.is_original() { 2 } else { 3 },
+        mod_id: id.into(),
+        instance_root: Some(fs::canonicalize(game).map_err(fs_scope::io_error)?),
+        placement,
+        links,
+    };
+    serde_json::to_vec_pretty(&record)
+        .map_err(|e| ManagerError::new(ErrorCode::InternalError, e.to_string()))
+}
+
 pub fn write(root: &Path, id: &str, game: &Path, links: Vec<String>) -> Result<(), ManagerError> {
     let path = record_path(root, id, game)?;
     fs_scope::create_dir_all(path.parent().unwrap())?;
-    let record = LinkRecord {
-        version: 2,
-        mod_id: id.into(),
-        instance_root: Some(fs::canonicalize(game).map_err(fs_scope::io_error)?),
-        links,
-    };
     fs_scope::atomic_write(
         &path,
-        &serde_json::to_vec_pretty(&record)
-            .map_err(|e| ManagerError::new(ErrorCode::InternalError, e.to_string()))?,
+        &record_contents(id, game, Placement::Original, links)?,
     )
 }
+
 pub fn write_transactional(
     root: &Path,
     id: &str,
     game: &Path,
     links: Vec<String>,
-    transaction: &mut crate::operation::Transaction,
+    transaction: &mut Transaction,
+) -> Result<(), ManagerError> {
+    write_placement(root, id, game, Placement::Original, links, transaction)
+}
+
+pub(crate) fn write_placement(
+    root: &Path,
+    id: &str,
+    game: &Path,
+    placement: Placement,
+    links: Vec<String>,
+    transaction: &mut Transaction,
 ) -> Result<(), ManagerError> {
     let path = record_path(root, id, game)?;
     fs_scope::create_dir_all(path.parent().unwrap())?;
-    let record = LinkRecord {
-        version: 2,
-        mod_id: id.into(),
-        instance_root: Some(fs::canonicalize(game).map_err(fs_scope::io_error)?),
-        links,
-    };
-    transaction.write_file(
-        &path,
-        &serde_json::to_vec_pretty(&record)
-            .map_err(|e| ManagerError::new(ErrorCode::InternalError, e.to_string()))?,
-    )
+    transaction.write_file(&path, &record_contents(id, game, placement, links)?)
 }
+
 pub fn target(root: &Path, id: &str, rel: &str) -> Result<PathBuf, ManagerError> {
     fs_scope::component(id)?;
+    let bundle = PathBuf::from("mods").join(id);
+    let relative = bundle.join("files").join(rel);
     fs_scope::relative(Path::new(rel))?;
-    let bundle = fs::canonicalize(root.join("mods").join(id)).map_err(fs_scope::io_error)?;
+    fs_scope::ensure_no_symlink_parents(root, &relative)?;
+    let bundle = fs::canonicalize(root.join(bundle)).map_err(fs_scope::io_error)?;
     Ok(bundle.join("files").join(rel))
 }
-pub fn owned(root: &Path, id: &str, game: &Path, rel: &str) -> Result<bool, ManagerError> {
-    fs_scope::ensure_no_symlink_parents(game, Path::new(rel))?;
-    let destination = game.join(rel);
-    let expected = target(root, id, rel)?;
+
+pub(crate) fn owned_target(
+    root: &Path,
+    id: &str,
+    game: &Path,
+    file: &InstallPath<'_>,
+) -> Result<Option<PathBuf>, ManagerError> {
+    if !file.recorded {
+        return Ok(None);
+    }
+    fs_scope::ensure_no_symlink_parents(game, Path::new(&file.destination))?;
+    let destination = game.join(&file.destination);
+    let expected = target(root, id, file.source)?;
     match fs::read_link(&destination) {
-        Ok(actual) => Ok(if actual.is_absolute() {
-            fs_scope::normalize(&actual) == fs_scope::normalize(&expected)
-        } else {
-            fs_scope::normalize(&destination.parent().unwrap().join(actual))
-                == fs_scope::normalize(&expected)
-        }),
+        Ok(actual) => {
+            let resolved = destination.parent().unwrap().join(&actual);
+            Ok(
+                (fs_scope::normalize(&resolved) == fs_scope::normalize(&expected))
+                    .then_some(actual),
+            )
+        }
         Err(e)
-            if e.kind() == std::io::ErrorKind::NotFound
-                || e.kind() == std::io::ErrorKind::InvalidInput =>
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput
+            ) =>
         {
-            Ok(false)
+            Ok(None)
         }
         Err(e) => Err(fs_scope::io_error(e)),
     }
