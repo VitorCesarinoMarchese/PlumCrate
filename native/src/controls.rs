@@ -60,6 +60,13 @@ impl TrashSelection {
     }
 }
 enum Dialog {
+    GameFolder {
+        identity: Identity,
+        folder: PathBuf,
+        name: Option<String>,
+        filter: String,
+        pending_review: Option<u64>,
+    },
     Import {
         identity: Identity,
         zip: bool,
@@ -77,6 +84,13 @@ enum Dialog {
     TrashSelected(TrashSelection),
     DeleteTrash { identity: Identity, review: Box<plumcrate_core::lifecycle::TrashDeletion>, acknowledged: bool },
     SettingsImport(Settings, bool),
+}
+fn game_folder_label(folder: &std::path::Path) -> String {
+    if folder.as_os_str().is_empty() {
+        "Mods".into()
+    } else {
+        format!("Mods/{}", folder.display())
+    }
 }
 enum PickPurpose {
     Import(Identity, bool),
@@ -147,6 +161,7 @@ pub struct Controls {
     notice: Option<String>,
     pub error: Option<String>,
     pub refresh: Option<PathBuf>,
+    pub(crate) reveal_game_folder: Option<(PathBuf, PathBuf)>,
     pub roots_changed: Option<PathBuf>,
 }
 impl Controls {
@@ -211,6 +226,7 @@ impl Controls {
             notice: None,
             error: None,
             refresh: None,
+            reveal_game_folder: None,
             roots_changed: None,
         })
     }
@@ -616,7 +632,7 @@ impl Controls {
             self.notice = Some("A source lookup is already running. Local actions remain available.".into());
             return;
         }
-        if !action.read_only() && !matches!(action, Action::Toggle { .. } | Action::ToggleBatch { .. }) {
+        if !action.read_only() && !matches!(action, Action::Toggle { .. } | Action::ToggleBatch { .. } | Action::ReviewGameMove(_)) {
             self.updates.invalidate();
             self.release_choice = None;
         }
@@ -801,6 +817,11 @@ impl Controls {
                     let mut failure = None;
                     match result {
                         Err(e) => {
+                            if let Some(Dialog::GameFolder { pending_review, .. }) = &mut self.dialog
+                                && *pending_review == Some(identity.operation)
+                            {
+                                *pending_review = None;
+                            }
                             if let Some(operation) = self.operations.iter().find(|op| op.identity.operation == identity.operation)
                                 && let OperationKind::BrowserImport(token) = operation.kind {
                                 self.browser_import.finish(token, Err(e.clone()));
@@ -844,6 +865,27 @@ impl Controls {
                                 self.error = None;
                                 self.notice = Some(issues.join("\n"));
                             }
+                        }
+                        Ok(Output::GameFolderChanged(folder, notice))
+                            if catalog.root.as_ref() == Some(&identity.root) =>
+                        {
+                            self.error = None;
+                            self.notice = Some(notice);
+                            self.refresh = Some(identity.root.clone());
+                            self.reveal_game_folder = Some((identity.root.clone(), folder));
+                        }
+                        Ok(Output::GameMoveReview(review))
+                            if !catalog.loading && identity.current(
+                                catalog.root.as_ref(), catalog.selected.as_ref(), catalog.generation()
+                            ) && matches!(&self.dialog, Some(Dialog::GameFolder { pending_review: Some(operation), .. }) if *operation == identity.operation) =>
+                        {
+                            self.error = None;
+                            self.dialog = Some(Dialog::Confirm {
+                                identity: identity.clone(),
+                                action: Action::MoveGameMod(review),
+                                title: "Review move".into(),
+                                lines: Vec::new(),
+                            });
                         }
                         Ok(Output::BatchToggled { enabled, results }) => {
                             use std::collections::{HashMap, HashSet};
@@ -955,6 +997,38 @@ impl Controls {
                 title: title.into(),
                 lines,
             })
+        }
+    }
+    pub(crate) fn choose_game_mod_folder(&mut self, catalog: &Catalog, create: bool) {
+        if !catalog.loading && catalog.error.is_none() && !self.busy() && !self.review_open()
+            && let Some(identity) = self.identity(catalog)
+        {
+            let mut folder = PathBuf::new();
+            if !create {
+                let Some(entry) = catalog.selected_mod().filter(|entry| entry.id.is_some()) else {
+                    return;
+                };
+                if entry.has_unowned_links {
+                    self.error = Some("This mod has unmanaged links in Mods. Resolve them and refresh the library before moving it.".into());
+                    return;
+                }
+                if entry.partially_installed {
+                    self.error = Some("This mod is partially installed. Disable its remaining links or repair it before moving.".into());
+                    return;
+                }
+                let current = crate::catalog::bundle_folder(entry.game_paths.as_deref().unwrap_or(&entry.files));
+                if catalog.folders.iter().any(|candidate| candidate == current) {
+                    folder = current.to_owned();
+                }
+            }
+            self.error = None;
+            self.dialog = Some(Dialog::GameFolder {
+                identity,
+                folder,
+                name: create.then(String::new),
+                filter: String::new(),
+                pending_review: None,
+            });
         }
     }
     pub(crate) fn review_selected_files(&mut self, catalog: &mut Catalog, index: usize, selected: Vec<String>) {
@@ -1197,6 +1271,10 @@ impl Controls {
                                 ui.close();
                                 self.dialog = Some(Dialog::Rename(identity, entry.name.clone()))
                             }
+                            if ui.add_enabled(!self.busy(), egui::Button::new("Move to folder…")).clicked() {
+                                ui.close();
+                                self.choose_game_mod_folder(catalog, false);
+                            }
                             ui.separator();
                             if ui.button("Find source").clicked()
                                 && let Some(id) = self.identity(catalog)
@@ -1426,6 +1504,8 @@ impl Controls {
         };
         let mut keep = true;
         let title = match &dialog {
+            Dialog::GameFolder { name: Some(_), .. } => "New folder",
+            Dialog::GameFolder { name: None, .. } => "Move to folder",
             Dialog::Import { zip, .. } => {
                 if *zip {
                     "Import ZIP"
@@ -1443,11 +1523,69 @@ impl Controls {
         .to_string();
         let destructive = matches!(&dialog, Dialog::DeleteTrash { .. });
         let popup = crate::popup::show(ctx, "management-review", &title, |ui| {
+            let mut change_destination = None;
             let (label, enabled) = egui::ScrollArea::vertical()
                 .max_height(crate::popup::body_height(ctx))
                 .show(ui, |ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                     let action = match &mut dialog {
+                        Dialog::GameFolder { identity, folder, name, filter, pending_review } => {
+                            let current = !catalog.loading && !self.busy() && identity.current(
+                                catalog.root.as_ref(), catalog.selected.as_ref(), catalog.generation()
+                            );
+                            if pending_review.is_some() && self.busy() {
+                                ui.label("Checking destination…");
+                            } else if !current {
+                                ui.colored_label(ui.visuals().error_fg_color, "Game or catalog changed. Close and try again.");
+                            }
+                            let current_folder = catalog.selected_mod().filter(|_| name.is_none()).map(|entry| {
+                                ui.label(egui::RichText::new(&entry.name).strong());
+                                let files = entry.game_paths.as_deref().unwrap_or(&entry.files);
+                                crate::catalog::bundle_folder(files)
+                            });
+                            ui.label(egui::RichText::new(identity.root.display().to_string()).weak());
+                            if let Some(path) = current_folder {
+                                ui.label(format!("Currently in {}", game_folder_label(path)));
+                            }
+                            ui.add_space(8.0);
+                            if let Some(name) = name {
+                                crate::popup::text_field(ui, "Folder name", name);
+                            }
+                            ui.label(if name.is_some() { "Parent folder" } else { "Destination" });
+                            egui::ComboBox::from_id_salt("game-folder-choice")
+                                .selected_text(game_folder_label(folder))
+                                .width(ui.available_width().max(100.0))
+                                .show_ui(ui, |ui| {
+                                    if catalog.folders.len() > 12 {
+                                        ui.add(egui::TextEdit::singleline(filter).hint_text("Filter folders").desired_width(180.0));
+                                    }
+                                    let search = filter.trim().to_lowercase();
+                                    if "mods".contains(&search) {
+                                        ui.selectable_value(folder, PathBuf::new(), "Mods");
+                                    }
+                                    for candidate in &catalog.folders {
+                                        let label = game_folder_label(candidate);
+                                        if label.to_lowercase().contains(&search) {
+                                            ui.selectable_value(folder, candidate.clone(), label);
+                                        }
+                                    }
+                                });
+                            match name {
+                                Some(name) => {
+                                    let name = name.trim();
+                                    let valid = plumcrate_core::fs_scope::component(name).is_ok();
+                                    if !name.is_empty() && !valid {
+                                        ui.colored_label(ui.visuals().error_fg_color, "Enter one folder name without slashes.");
+                                    }
+                                    let duplicate = valid && catalog.folders.contains(&folder.join(name));
+                                    if duplicate {
+                                        ui.colored_label(ui.visuals().error_fg_color, "A folder with that name already exists here.");
+                                    }
+                                    ("Create folder", current && valid && !duplicate)
+                                }
+                                None => ("Review move", current && current_folder.is_some_and(|path| path != folder.as_path())),
+                            }
+                        }
                         Dialog::Import { identity, zip, path, name } => {
                             ui.label(if *zip { "ZIP path" } else { "Folder path" });
                             ui.label(egui::RichText::new(path.display().to_string()).color(ui.visuals().weak_text_color()));
@@ -1488,10 +1626,32 @@ impl Controls {
                                         ui.label(egui::RichText::new(path.as_str()).monospace());
                                     }
                                 });
+                            } else if let Action::MoveGameMod(review) = action {
+                                ui.label(egui::RichText::new(review.mod_name()).size(18.0).strong());
+                                ui.label(if review.enabled() { "Stays enabled" } else { "Stays off until enabled" });
+                                ui.add_space(8.0);
+                                ui.label(egui::RichText::new("Destination").strong());
+                                ui.label(game_folder_label(review.destination()));
+                                ui.label(egui::RichText::new(review.game_mods_dir().display().to_string()).weak());
+                                if ui.link("Change destination").clicked() {
+                                    change_destination = Some(Dialog::GameFolder {
+                                        identity: identity.clone(),
+                                        folder: review.destination().to_owned(),
+                                        name: None,
+                                        filter: String::new(),
+                                        pending_review: None,
+                                    });
+                                }
+                                ui.add_space(8.0);
+                                ui.label(egui::RichText::new("Files at the destination").strong());
+                                for path in review.projected_paths() {
+                                    ui.label(egui::RichText::new(path).monospace());
+                                }
                             } else {
                                 for line in lines { ui.label(line.as_str()); }
                             }
-                            let current = identity.current(catalog.root.as_ref(), catalog.selected.as_ref(), catalog.generation());
+                            let current = identity.current(catalog.root.as_ref(), catalog.selected.as_ref(), catalog.generation())
+                                && (!matches!(action, Action::MoveGameMod(_)) || (!catalog.loading && !self.busy()));
                             if !current {
                                 ui.colored_label(ui.visuals().error_fg_color, "Selection or catalog changed. Close and review again.");
                             }
@@ -1562,8 +1722,25 @@ impl Controls {
             if cancel.clicked() {
                 keep = false;
             }
+            if let Some(picker) = change_destination {
+                self.dialog = Some(picker);
+                keep = false;
+            }
             if approve.clicked() {
-                match &dialog {
+                match &mut dialog {
+                    Dialog::GameFolder { identity, folder, name, pending_review, .. } => {
+                        let action = if let Some(name) = name {
+                            Action::CreateGameFolder { parent: folder.clone(), name: name.trim().into() }
+                        } else {
+                            Action::ReviewGameMove(folder.clone())
+                        };
+                        self.error = None;
+                        match self.approve(catalog, identity, action) {
+                            Ok(operation) if name.is_none() => *pending_review = Some(operation),
+                            Ok(_) => keep = false,
+                            Err(error) => self.error = Some(error),
+                        }
+                    }
                     Dialog::Import {
                         identity,
                         zip,
@@ -2465,6 +2642,61 @@ mod tests {
         assert!(!std::path::Path::new(&entry.trashed_path).exists());
         assert_eq!(std::fs::read(source.join("mod.package")).unwrap(), b"original");
         assert!(controls.operations.iter().all(|operation| !operation.error));
+    }
+
+    #[test]
+    fn rejected_move_keeps_the_destination_picker_open() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().join("game");
+        let managed = fixture.path().join("managed");
+        let source = fixture.path().join("source");
+        let destination = PathBuf::from("Winter");
+        std::fs::create_dir_all(root.join("Mods").join(&destination)).unwrap();
+        std::fs::create_dir(&source).unwrap();
+        std::fs::write(source.join("Coat.package"), b"managed").unwrap();
+        let occupied = root.join("Mods/Winter/Coat.package");
+        std::fs::write(&occupied, b"external").unwrap();
+        let metadata = plumcrate_core::managed_storage::create_managed_mod(
+            &managed,
+            plumcrate_core::managed_storage::ImportRequest {
+                name: "Coat".into(), slug: None, source_dir: source,
+            },
+        ).unwrap();
+        let scan = crate::worker::scan(&root, &managed).unwrap();
+        let mut catalog = Catalog::default();
+        let generation = catalog.begin_scan(root.clone());
+        catalog.folders = scan.folders;
+        catalog.accept_scan(generation, Ok(scan.mods));
+        catalog.selected = Some(EntryId::Managed(metadata.mod_id));
+        let mut controls = Controls::new(managed, fixture.path().into(), Settings::default(), || {}).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let wait = |controls: &mut Controls, catalog: &mut Catalog| {
+            while controls.busy() {
+                controls.poll(catalog);
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        wait(&mut controls, &mut catalog);
+        controls.choose_game_mod_folder(&catalog, false);
+        let Some(Dialog::GameFolder { folder, .. }) = &mut controls.dialog else {
+            panic!("Missing folder picker");
+        };
+        folder.clone_from(&destination);
+        let ctx = egui::Context::default();
+        crate::ui::setup(&ctx);
+        frame(&ctx, &mut controls, &catalog, vec![]);
+        frame(&ctx, &mut controls, &catalog, vec![]);
+        let pos = controls.confirm_rect.unwrap().center();
+        frame(&ctx, &mut controls, &catalog, vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() },
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() },
+        ]);
+        wait(&mut controls, &mut catalog);
+        assert!(matches!(controls.dialog, Some(Dialog::GameFolder { ref folder, pending_review: None, .. }) if folder == &destination));
+        assert!(controls.error.as_deref().unwrap().contains("Winter/Coat.package"));
+        assert_eq!(std::fs::read(occupied).unwrap(), b"external");
     }
 
     #[test]

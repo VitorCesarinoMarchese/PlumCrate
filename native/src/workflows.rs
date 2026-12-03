@@ -78,6 +78,50 @@ pub fn verify() -> Result<serde_json::Value, String> {
     fixture.root = root_b.clone();
     fixture.toggle(&id, false)?;
     fixture.root = root.clone();
+    let folder = PathBuf::from("Collection");
+    let entry = Some(EntryId::Managed(id.clone()));
+    fixture.run(None, Action::CreateGameFolder { parent: PathBuf::new(), name: "Collection".into() })?;
+    if !worker::scan(&root, &fixture.managed)?.folders.contains(&folder) {
+        return Err("Empty game folder missing after refresh".into());
+    }
+    let Output::GameMoveReview(review) = fixture.run(entry.clone(), Action::ReviewGameMove(folder.clone()))? else {
+        return Err("Missing move review".into());
+    };
+    fixture.run(entry, Action::MoveGameMod(review))?;
+    let catalog = worker::scan(&root, &fixture.managed)?;
+    if !catalog.mods.iter().any(|entry| entry.id.as_deref() == Some(&id)
+        && !entry.enabled && entry.game_paths.as_deref().is_some_and(|paths| paths == ["Collection/sample.package"])) {
+        return Err("Stored mod missing from its new folder".into());
+    }
+    fixture.toggle(&id, true)?;
+    if std::fs::read(root.join("Mods/Collection/sample.package")).map_err(|e| e.to_string())? != bytes
+        || root.join("Mods/sample.package").exists() || root_b.join("Mods/sample.package").exists() {
+        return Err("Move or re-enable used the wrong game paths".into());
+    }
+    fixture.root = root_b.clone();
+    fixture.toggle(&id, true)?;
+    if !root_b.join("Mods/sample.package").is_symlink()
+        || root_b.join("Mods/Collection/sample.package").exists() {
+        return Err("The second game did not keep its original placement".into());
+    }
+    fixture.toggle(&id, false)?;
+    fixture.root = root.clone();
+    let entry = Some(EntryId::Managed(id.clone()));
+    let collision = root.join("Mods/sample.package");
+    std::fs::write(&collision, b"unmanaged collision").map_err(|e| e.to_string())?;
+    match fixture.run(entry.clone(), Action::ReviewGameMove(PathBuf::new())) {
+        Err(error) if error.contains("PATH_COLLISION") => {}
+        _ => return Err("The move review accepted an occupied destination".into()),
+    }
+    std::fs::rename(&collision, base.join("preserved-collision")).map_err(|e| e.to_string())?;
+    let Output::GameMoveReview(review) = fixture.run(entry.clone(), Action::ReviewGameMove(PathBuf::new()))? else {
+        return Err("Missing enabled move review".into());
+    };
+    fixture.run(entry, Action::MoveGameMod(review))?;
+    if !root.join("Mods/sample.package").is_symlink()
+        || root.join("Mods/Collection/sample.package").exists() {
+        return Err("The enabled mod did not move to the reviewed destination".into());
+    }
     fixture.run(
         Some(EntryId::Managed(id.clone())),
         Action::Rename("Renamed fixture".into()),
@@ -170,6 +214,6 @@ pub fn verify() -> Result<serde_json::Value, String> {
         }
     }
     Ok(
-        serde_json::json!({"passed":true,"workflows":["folder import","ZIP import","direct two-instance enable and disable","external migration","rename","confirmed manual source attach and remove","trash list and restore","missing API key error","refreshed catalog","source and managed byte preservation"],"mods":catalog.mods.len(),"operations":fixture.next-1,"fixturePathsOnly":true}),
+        serde_json::json!({"passed":true,"workflows":["folder import","ZIP import","direct two-instance enable and disable","create empty game folder","review and move stored mod","enable in the reviewed folder","preserve placement in a second game","reject an occupied move destination","move an enabled mod","external migration","rename","confirmed manual source attach and remove","trash list and restore","missing API key error","refreshed catalog","source and managed byte preservation"],"mods":catalog.mods.len(),"operations":fixture.next-1,"fixturePathsOnly":true}),
     )
 }

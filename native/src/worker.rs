@@ -30,6 +30,7 @@ pub enum Completion {
 pub struct ScanOutput {
     pub instance: GameInstance,
     pub mods: Vec<ScannedMod>,
+    pub folders: Vec<PathBuf>,
     pub elapsed_ms: f64,
 }
 
@@ -53,10 +54,11 @@ pub fn scan(root: &Path, managed_root: &Path) -> Result<ScanOutput, String> {
         .map_err(|error| error.message)?;
     let mods_dir = instance.path.join("Mods");
     std::fs::read_dir(&mods_dir).map_err(|error| format!("Cannot read Mods folder: {error}"))?;
-    let mods = plumcrate_core::mod_scan::scan_mods(&mods_dir, managed_root).map_err(|e| e.message)?;
+    let library = plumcrate_core::mod_scan::scan_library(&mods_dir, managed_root).map_err(|e| e.message)?;
     Ok(ScanOutput {
         instance,
-        mods,
+        mods: library.mods,
+        folders: library.folders,
         elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,
     })
 }

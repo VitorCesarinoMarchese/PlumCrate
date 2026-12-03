@@ -2,6 +2,7 @@ use crate::catalog::EntryId;
 use std::{path::PathBuf, sync::mpsc, thread::JoinHandle};
 use plumcrate_core::{
     managed_storage as storage, source_candidates::SourceCandidate, toggle,
+    game_folders::{self, MoveReview},
     mod_updates::{Release, UpdateReport},
 };
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +30,9 @@ pub enum Action {
     ToggleBatch { enabled: bool, mod_ids: Vec<String> },
     Migrate { files: Vec<String> },
     ManageSelectedFiles { reviewed: Vec<String>, selected: Vec<String> },
+    CreateGameFolder { parent: PathBuf, name: String },
+    ReviewGameMove(PathBuf),
+    MoveGameMod(std::sync::Arc<MoveReview>),
     Rename(String),
     ManualSource(String),
     Attach(SourceCandidate),
@@ -64,6 +68,9 @@ impl Action {
             Self::ToggleBatch { enabled: false, .. } => "Disable selected",
             Self::Migrate { .. } => "Manage external mod",
             Self::ManageSelectedFiles { .. } => "Manage as one mod",
+            Self::CreateGameFolder { .. } => "Create folder",
+            Self::ReviewGameMove(_) => "Review move",
+            Self::MoveGameMod(_) => "Move mod",
             Self::Rename(_) => "Rename",
             Self::ManualSource(_) | Self::Attach(_) => "Attach source",
             Self::RemoveSource => "Remove source",
@@ -87,6 +94,8 @@ pub struct Job {
     pub action: Action,
 }
 pub enum Output {
+    GameMoveReview(std::sync::Arc<MoveReview>),
+    GameFolderChanged(PathBuf, String),
     Changed(Vec<String>),
     BatchToggled { enabled: bool, results: Vec<(String, Result<Vec<String>, String>)> },
     Imported { name: String, enable_error: Option<String> },
@@ -225,6 +234,23 @@ pub fn execute(job: &Job) -> Result<Output, String> {
         format!("{}: {}", e.code.as_str(), e.message)
     };
     match &job.action {
+        Action::CreateGameFolder { parent, name } => {
+            let folder = game_folders::create_folder(&mods, parent, name).map_err(error)?;
+            Ok(Output::GameFolderChanged(folder, format!("Created {name}")))
+        }
+        Action::ReviewGameMove(folder) => {
+            let review = game_folders::review_move(managed, &mods, id(job)?, folder).map_err(error)?;
+            Ok(Output::GameMoveReview(std::sync::Arc::new(review)))
+        }
+        Action::MoveGameMod(review) => {
+            if id(job)? != review.mod_id()
+                || mods.canonicalize().ok().as_deref() != Some(review.game_mods_dir())
+            {
+                return Err("Game or mod changed. Review the move again.".into());
+            }
+            game_folders::apply_move(review).map_err(error)?;
+            Ok(Output::GameFolderChanged(review.destination().to_owned(), format!("Moved {}", review.mod_name())))
+        }
         Action::ImportFolder { path, name } => {
             let metadata = storage::create_managed_mod(
                 managed,

@@ -69,6 +69,10 @@ impl MoveReview {
         self.metadata.effective_display_name()
     }
 
+    pub fn mod_id(&self) -> &str {
+        &self.metadata.mod_id
+    }
+
     pub fn enabled(&self) -> bool {
         self.enabled
     }
