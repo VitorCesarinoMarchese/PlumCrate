@@ -8,6 +8,20 @@ Part 2 of [issue #4](https://github.com/VitorCesarinoMarchese/PlumCrate/issues/4
 - **Move to…** is available on a managed mod. The review shows the selected game, the destination, and the projected paths for the whole mod, including files such as previews and configs. An enabled mod stays enabled. A stored mod appears in its new folder and installs there when turned on.
 - An occupied destination or an invalid script depth explains which path caused the problem. A partially installed mod can be disabled or repaired before moving.
 
+### Desktop screenshots
+
+The screenshots use an isolated demo library. The Cardigan bundle includes a package and a companion file, and it stays off after the move.
+
+| Create a folder | Review the whole bundle | Find the stored mod |
+| --- | --- | --- |
+| ![New folder dialog for Knitwear under Mods/Clothes](images/game-folders-create.png) | ![Move review listing the Cardigan package and preview](images/game-folders-review.png) | ![Folders view with the stored Cardigan under Knitwear](images/game-folders-result.png) |
+
+To recapture the screenshots from the native app, run:
+
+```bash
+cargo run --manifest-path native/Cargo.toml --release --locked --example verify_game_folders -- docs/images
+```
+
 ## Persist placement per game
 
 Keep `ModMetadata.files` as the manifest of stored files. The metadata, stable mod ID, attached source, and release fingerprint travel with the bundle. Store placement in the existing per-instance ownership sidecar under `mods/<id>/links/`, keyed by the canonical game `Mods` path. Extend the sidecar format with a placement value that distinguishes original paths, the game root, and a named destination folder. Keep installed-link ownership separate from the intended placement, so an empty installed-link list can still retain a destination.
