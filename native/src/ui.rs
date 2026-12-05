@@ -59,7 +59,6 @@ pub(crate) struct ChromeColors {
     pub banner_left: Color32,
     pub banner_right: Color32,
     pub banner_text: Color32,
-    pub footer_band: Color32,
     pub card_shadow: Color32,
     pub preview_bg: Color32,
     pub preview_pattern: Color32,
@@ -119,7 +118,6 @@ pub(crate) fn chrome_colors(ui: &egui::Ui) -> ChromeColors {
             banner_left: if dark { Color32::from_rgb(32, 74, 124) } else { Color32::from_rgb(42, 108, 168) },
             banner_right: if dark { Color32::from_rgb(26, 94, 110) } else { Color32::from_rgb(32, 126, 138) },
             banner_text: Color32::WHITE,
-            footer_band: if dark { Color32::from_rgb(26, 38, 64) } else { Color32::from_rgb(206, 222, 236) },
             card_shadow: if dark {
                 Color32::from_rgba_unmultiplied(4, 8, 20, 76)
             } else {
@@ -431,7 +429,6 @@ pub(crate) fn custom_palette_chrome(colors: &crate::settings::ThemeColors, visua
         banner_left,
         banner_right,
         banner_text: readable_text(surface, &[banner_left, banner_right]),
-        footer_band: blend(surface, accent, 0.12),
         card_shadow: if visuals.dark_mode {
             Color32::from_rgba_unmultiplied(0, 0, 0, 82)
         } else {
