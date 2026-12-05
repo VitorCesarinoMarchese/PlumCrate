@@ -29,7 +29,7 @@ impl ThemeColors {
             ]
         } else {
             [
-                "#1263CA", "#EDF4F8", "#FFFFFF", "#173452", "#52687C", "#D4E0E9",
+                "#1263CA", "#EDF4F8", "#FFFFFF", "#113A73", "#4B6987", "#C6D8E7",
             ]
         };
         Self {

@@ -231,7 +231,7 @@ impl LibraryFolders {
         let Some(picked) = &self.selection else {
             if self.has_loose_files {
                 ui.horizontal_wrapped(|ui| {
-                    ui.set_min_height(ui.spacing().interact_size.y);
+                    ui.set_min_height(34.0);
                     ui.label("Select loose files to manage them together as one mod.");
                 });
             }
@@ -239,6 +239,7 @@ impl LibraryFolders {
         };
         let mut clear = false;
         ui.horizontal_wrapped(|ui| {
+            ui.set_min_height(34.0);
             let count = picked.files.len();
             ui.label(if count == 1 {
                 "1 file selected".to_owned()
@@ -249,9 +250,18 @@ impl LibraryFolders {
                 && !catalog.loading
                 && controls.as_ref().is_some_and(|c| !c.busy());
             let colors = super::chrome_colors(ui);
-            let review = ui.add_enabled(ready, egui::Button::new(
-                egui::RichText::new("Review as one mod").color(colors.primary_text).strong()
-            ).fill(colors.primary));
+            let review_style = super::sims_style::primary_pill_style(colors);
+            let review = ui
+                .add_enabled_ui(ready, |ui| {
+                    super::sims_style::glossy_pill_button(
+                        ui,
+                        None,
+                        "Review as one mod",
+                        34.0,
+                        review_style,
+                    )
+                })
+                .inner;
             if picked.mod_files == 0 {
                 review.clone().on_disabled_hover_text(
                     "Select a package or script to manage with these files.",
@@ -291,7 +301,21 @@ impl View {
             if let Some(controls) = controls.as_deref_mut() {
                 let ready = catalog.root.is_some() && catalog.error.is_none()
                     && !catalog.loading && !controls.busy();
-                if ui.add_enabled(ready, egui::Button::new("New folder")).clicked() {
+                let colors = super::chrome_colors(ui);
+                let style = super::sims_style::surface_pill_style(ui, false, colors);
+                if ui
+                    .add_enabled_ui(ready, |ui| {
+                        super::sims_style::glossy_pill_button(
+                            ui,
+                            Some(Icon::Plus),
+                            "New folder",
+                            34.0,
+                            style,
+                        )
+                    })
+                    .inner
+                    .clicked()
+                {
                     controls.choose_game_mod_folder(catalog, true);
                 }
                 ui.add_space(4.0);
@@ -335,14 +359,42 @@ impl View {
                                 let open = folders.expanded.contains(path);
                                 let ink = ui.visuals().hyperlink_color;
                                 let summary = &folders.children[path].summary;
-                                let button = egui::Button::new((
-                                    egui::RichText::new(if open { "▾" } else { "▸" }).size(17.0).color(ink),
-                                    Icon::Folder.image(ink, 18.0),
-                                    egui::RichText::new(name.as_ref()).strong(),
-                                    egui::RichText::new(summary).size(12.0).weak(),
-                                )).truncate().min_size(egui::vec2(ui.available_width(), 34.0));
-                                let response = ui.add(button)
-                                    .on_hover_text(path.display().to_string());
+                                let colors = super::chrome_colors(ui);
+                                let row_rect_size = egui::vec2(ui.available_width(), 38.0);
+                                let (rect, response) = ui.allocate_exact_size(row_rect_size, egui::Sense::click());
+                                let fill = if response.hovered() {
+                                    ui.visuals().widgets.hovered.weak_bg_fill
+                                } else {
+                                    ui.visuals().extreme_bg_color
+                                };
+                                let stroke = if response.has_focus() || response.hovered() {
+                                    egui::Stroke::new(1.5, ink)
+                                } else {
+                                    ui.visuals().widgets.noninteractive.bg_stroke
+                                };
+                                super::sims_style::paint_card_surface(
+                                    ui.painter(),
+                                    rect,
+                                    fill,
+                                    stroke,
+                                    colors.card_shadow,
+                                );
+                                let inner_rect = rect.shrink2(egui::vec2(12.0, 4.0));
+                                let mut row_ui = ui.new_child(
+                                    egui::UiBuilder::new()
+                                        .max_rect(inner_rect)
+                                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                                );
+                                row_ui.style_mut().interaction.selectable_labels = false;
+                                super::text_on_fill(&mut row_ui, fill);
+                                row_ui.spacing_mut().item_spacing.x = 8.0;
+                                row_ui.add(egui::Label::new(egui::RichText::new(if open { "▾" } else { "▸" }).size(17.0).color(ink)).selectable(false));
+                                row_ui.add(Icon::Folder.image(ink, 18.0));
+                                row_ui.add(egui::Label::new(egui::RichText::new(name.as_ref()).strong()).truncate().selectable(false));
+                                row_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.add(egui::Label::new(egui::RichText::new(summary).size(12.0).weak()).selectable(false));
+                                });
+                                let response = response.on_hover_text(path.display().to_string());
                                 response.widget_info(|| egui::WidgetInfo::labeled(
                                     egui::WidgetType::Button,
                                     ui.is_enabled(),
