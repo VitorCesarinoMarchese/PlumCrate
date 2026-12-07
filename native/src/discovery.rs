@@ -903,10 +903,17 @@ impl DiscoverView {
                     ui.spacing_mut().item_spacing.x = 16.0;
                     for project in projects.iter().skip(row * columns).take(columns) {
                         let local = catalog.curseforge_entry(project.id);
+                        let card_colors = crate::ui::chrome_colors(ui);
                         let frame = egui::Frame::new()
                             .fill(ui.visuals().extreme_bg_color)
                             .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-                            .corner_radius(12);
+                            .corner_radius(crate::ui::sims_style::CARD_RADIUS)
+                            .shadow(egui::Shadow {
+                                offset: [0, 2],
+                                blur: 6,
+                                spread: 0,
+                                color: card_colors.card_shadow,
+                            });
                         let content_width = width - frame.total_margin().sum().x;
                         let mut download_rect = egui::Rect::NOTHING;
                         let response = frame
@@ -985,13 +992,13 @@ impl DiscoverView {
                                             [ui.available_width(), 34.0],
                                             egui::Button::image_and_text(
                                                 icon.image(ink, 16.0),
-                                                RichText::new(label).color(ink),
-                                            ).fill(fill).stroke(egui::Stroke::NONE),
+                                                RichText::new(label).color(ink).strong(),
+                                            ).fill(fill).stroke(egui::Stroke::NONE).corner_radius(crate::ui::sims_style::PILL_RADIUS),
                                         ).on_hover_text(hint);
                                         action.widget_info(|| egui::WidgetInfo::labeled(
                                             egui::WidgetType::Button, ui.is_enabled(), format!("{label}: {}", project.name)));
                                         if action.hovered() || action.has_focus() {
-                                            ui.painter().rect_stroke(action.rect.shrink(2.0), 7,
+                                            ui.painter().rect_stroke(action.rect.shrink(2.0), crate::ui::sims_style::PILL_RADIUS,
                                                 egui::Stroke::new(1.5, ink), egui::StrokeKind::Inside);
                                         }
                                         download_rect = action.rect;
@@ -1396,7 +1403,7 @@ fn loading_cards(ui: &mut egui::Ui) -> usize {
                         let frame = egui::Frame::new()
                             .fill(ui.visuals().extreme_bg_color)
                             .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-                            .corner_radius(12);
+                            .corner_radius(crate::ui::sims_style::CARD_RADIUS);
                         let inner_width = width - frame.total_margin().sum().x;
                         frame.show(ui, |ui| {
                             ui.vertical(|ui| {

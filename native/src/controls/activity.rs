@@ -121,25 +121,26 @@ impl Controls {
         } else {
             format!("Activity · {count}")
         };
-        let ink = if issues > 0 {
-            crate::ui::readable_text(
+        let colors = crate::ui::chrome_colors(ui);
+        let mut pill_style = crate::ui::sims_style::header_pill_style(false, colors);
+        if issues > 0 {
+            pill_style.ink = crate::ui::readable_text(
                 ui.visuals().error_fg_color,
-                &[
-                    ui.visuals().widgets.inactive.weak_bg_fill,
-                    ui.visuals().widgets.hovered.weak_bg_fill,
-                ],
-            )
-        } else {
-            ui.visuals().text_color()
-        };
+                &[pill_style.top, pill_style.bottom],
+            );
+        }
         let button = ui
-            .add_enabled(
-                !self.review_open(),
-                egui::Button::image_and_text(
-                    crate::ui::Icon::Activity.image(ink, 18.0),
-                    RichText::new(label).color(ink),
-                ),
-            )
+            .add_enabled_ui(!self.review_open(), |ui| {
+                crate::ui::sims_style::glossy_pill_named(
+                    ui,
+                    Some(crate::ui::Icon::Activity),
+                    &label,
+                    "Activity",
+                    32.0,
+                    pill_style,
+                )
+            })
+            .inner
             .on_hover_text(format!(
                 "Activity · {running} running · {issues} need attention · {} unread",
                 self.activity.unread()
@@ -156,6 +157,8 @@ impl Controls {
             egui::Popup::close_id(ui.ctx(), popup.get_id());
         }
         if let Some(response) = popup.show(|ui| {
+            let style = ui.ctx().style_of(ui.ctx().theme());
+            *ui.style_mut() = (*style).clone();
             ui.set_max_width((ui.ctx().content_rect().width() - 80.0).min(396.0));
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
             crate::ui::text_on_fill(ui, ui.visuals().extreme_bg_color);

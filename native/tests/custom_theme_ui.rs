@@ -74,13 +74,25 @@ fn custom_palettes_reach_sidebar_primary_actions_and_mod_switches() {
                 _ => None,
             })
             .collect();
-        let rail = rects
+        let style = ctx.style_of(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+        for widget in [
+            &style.visuals.widgets.inactive,
+            &style.visuals.widgets.hovered,
+            &style.visuals.widgets.active,
+            &style.visuals.widgets.open,
+        ] {
+            assert!(
+                widget.corner_radius.nw >= 16,
+                "custom themes must preserve Sims 4 pill button styling"
+            );
+        }
+        let header = rects
             .iter()
-            .find(|r| r.rect.width() >= 239.0 && r.rect.width() <= 241.0 && r.rect.height() > 700.0)
-            .expect("sidebar");
+            .find(|r| r.rect.top() <= 1.0 && r.rect.width() >= 1198.0 && r.rect.height() >= 54.0 && r.rect.height() <= 96.0)
+            .expect("top navigation header");
         assert_eq!(
-            rail.fill, surface,
-            "sidebar must use the selected custom palette"
+            header.fill, surface,
+            "top navigation header must use the selected custom palette"
         );
         let switch = view.stats.first_toggle.unwrap();
         assert!(
@@ -121,8 +133,8 @@ fn custom_palettes_reach_sidebar_primary_actions_and_mod_switches() {
             },
         );
         reset.textures_delta.clear();
-        let builtin_rail = if dark { egui::Color32::from_rgb(28, 31, 38) } else { egui::Color32::from_rgb(8, 99, 185) };
-        assert!(reset.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.width() >= 239.0 && r.rect.width() <= 241.0 && r.rect.height() > 700.0 && r.fill == builtin_rail)), "switching back must restore the built-in rail for the current mode");
+        let builtin_header = if dark { egui::Color32::from_rgb(24, 37, 74) } else { egui::Color32::from_rgb(24, 72, 168) };
+        assert!(reset.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.top() <= 1.0 && r.rect.width() >= 1198.0 && r.rect.height() >= 54.0 && r.rect.height() <= 96.0 && r.fill == builtin_header)), "switching back must restore the built-in Sims 4 header for the current mode");
     }
 }
 
