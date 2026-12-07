@@ -115,6 +115,7 @@ pub struct Mutations {
     sender: Option<mpsc::Sender<Job>>,
     lookups: Option<mpsc::Sender<Job>>,
     results: mpsc::Receiver<Event>,
+    recovery_done: Option<mpsc::Receiver<()>>,
     thread: Option<JoinHandle<()>>,
 }
 impl Mutations {
@@ -142,6 +143,7 @@ impl Mutations {
         let execute = std::sync::Arc::new(execute);
         let (sender, inbox) = mpsc::channel::<Job>();
         let (out, results) = mpsc::channel();
+        let (recovered, recovery_done) = mpsc::channel();
         let (lookup_sender, lookup_inbox) = mpsc::channel::<Job>();
         let lookup_out = out.clone();
         let lookup_wake = wake.clone();
@@ -165,6 +167,7 @@ impl Mutations {
                     let _ = out.send(Event::Recovered(result));
                     wake();
                 }
+                let _ = recovered.send(());
                 while let Ok(job) = inbox.recv() {
                     let _ = out.send(Event::Running(job.identity.clone()));
                     wake();
@@ -177,9 +180,14 @@ impl Mutations {
             sender: Some(sender),
             lookups: Some(lookup_sender),
             results,
+            recovery_done: Some(recovery_done),
             thread: Some(thread),
         })
     }
+    pub fn take_recovery_completion(&mut self) -> Option<mpsc::Receiver<()>> {
+        self.recovery_done.take()
+    }
+
     pub fn submit(&self, job: Job) -> Result<(), String> {
         let sender = if job.action.read_only() { &self.lookups } else { &self.sender };
         sender.as_ref()

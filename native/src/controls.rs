@@ -240,6 +240,10 @@ impl Controls {
             roots_changed: None,
         })
     }
+    pub fn take_recovery_completion(&mut self) -> Option<std::sync::mpsc::Receiver<()>> {
+        self.worker.take_recovery_completion()
+    }
+
     pub fn source_api_key(&self) -> Option<&str> { self.saved_settings.curseforge_api_key.as_deref() }
     pub fn automatic_app_updates(&self) -> bool { self.saved_settings.check_app_updates }
     pub fn check_updates(&mut self, catalog: &Catalog, mod_ids: Vec<String>) {

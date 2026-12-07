@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 use plumcrate::{
     catalog::Catalog,
@@ -77,56 +77,85 @@ fn run() -> Result<(), String> {
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
+    let context = Arc::new(OnceLock::<egui::Context>::new());
+    let wake = {
+        let context = Arc::clone(&context);
+        move || {
+            if let Some(ctx) = context.get() {
+                ctx.request_repaint();
+            }
+        }
+    };
+    let (text_sender, desktop_text) = mpsc::channel();
+    let text_wake = wake.clone();
+    std::thread::Builder::new()
+        .name("desktop-text-settings".into())
+        .spawn(move || {
+            fastframe_fonts::system::fallbacks();
+            let rendering = fastframe_text::detect();
+            if text_sender.send(rendering).is_ok() {
+                text_wake();
+            }
+        })
+        .ok();
+
+    let mut controls = Controls::new(
+        options.managed_root.clone(),
+        options.home.clone(),
+        settings.clone(),
+        wake.clone(),
+    )
+    .map_err(|error| error.to_string())?;
+    let jobs = Jobs::start(controls.take_recovery_completion(), wake)
+        .map_err(|error| error.to_string())?;
+    controls.settings_page = options.settings_page;
+    if !capture_required {
+        controls.app_updates.activate();
+    }
+    let view = View::with_cache(options.home.join(".cache/ts4-mod-manager/photos"));
+    let mut app = NativeApp {
+        controls,
+        catalog: Catalog::default(),
+        view,
+        jobs,
+        managed_root: options.managed_root,
+        scrolling: Default::default(),
+        screenshot: options.screenshot,
+        app_update_receipt: options.app_update_receipt,
+        desktop_text: Some(desktop_text),
+        window_rendered: false,
+        capture_requested: false,
+        stable_frames: 0,
+        started: Instant::now(),
+        captured,
+    };
+    app.catalog.search(options.query);
+    if let Some(root) = options
+        .root
+        .or_else(|| settings.selected_root.as_ref().map(PathBuf::from))
+    {
+        app.scan(root);
+    } else {
+        app.jobs.submit(Request::Detect {
+            generation: 0,
+            home: options.home,
+        });
+    }
+
     eframe::run_native(
         "PlumCrate",
         native_options,
         Box::new(move |cc| {
-            ui::setup(&cc.egui_ctx);
+            context.set(cc.egui_ctx.clone()).ok();
+            ui::setup_with_text_rendering(
+                &cc.egui_ctx,
+                fastframe_text::TextRendering::platform_default(),
+            );
             ui::apply_settings_theme(&cc.egui_ctx, &settings);
             if options.dark {
                 cc.egui_ctx.set_theme(egui::Theme::Dark);
             } else if capture_required && settings.active_custom_theme.is_none() {
                 cc.egui_ctx.set_theme(egui::Theme::Light);
-            }
-            let ctx = cc.egui_ctx.clone();
-            let jobs = Jobs::start(move || ctx.request_repaint())?;
-            let wake_ctx = cc.egui_ctx.clone();
-            let mut controls = Controls::new(
-                options.managed_root.clone(),
-                options.home.clone(),
-                settings.clone(),
-                move || wake_ctx.request_repaint(),
-            )?;
-            controls.settings_page = options.settings_page;
-            if !capture_required {
-                controls.app_updates.activate();
-            }
-            let view = View::with_cache(options.home.join(".cache/ts4-mod-manager/photos"));
-            jobs.submit(Request::Detect {
-                generation: 0,
-                home: options.home,
-            });
-            let mut app = NativeApp {
-                controls,
-                catalog: Catalog::default(),
-                view,
-                jobs,
-                managed_root: options.managed_root,
-                scrolling: Default::default(),
-                screenshot: options.screenshot,
-                app_update_receipt: options.app_update_receipt,
-                window_rendered: false,
-                capture_requested: false,
-                stable_frames: 0,
-                started: Instant::now(),
-                captured,
-            };
-            app.catalog.search(options.query);
-            if let Some(root) = options
-                .root
-                .or_else(|| settings.selected_root.as_ref().map(PathBuf::from))
-            {
-                app.scan(root);
             }
             Ok(Box::new(app))
         }),
@@ -151,6 +180,7 @@ struct NativeApp {
     scrolling: fastframe_scroll::Scrolling,
     screenshot: Option<PathBuf>,
     app_update_receipt: Option<PathBuf>,
+    desktop_text: Option<mpsc::Receiver<fastframe_text::TextRendering>>,
     window_rendered: bool,
     capture_requested: bool,
     stable_frames: u8,
@@ -217,6 +247,16 @@ impl NativeApp {
 
 impl eframe::App for NativeApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(desktop_text) = &self.desktop_text {
+            match desktop_text.try_recv() {
+                Ok(rendering) => {
+                    ui::apply_text_rendering(ctx, rendering);
+                    self.desktop_text = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.desktop_text = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
         self.poll();
         self.controls.poll(&mut self.catalog);
         let automatic = self.controls.automatic_app_updates();
@@ -291,7 +331,7 @@ impl eframe::App for NativeApp {
             *self.captured.lock().expect("capture result") =
                 Some(Err("Screenshot timed out".into()));
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-        } else if !self.catalog.loading && !self.capture_requested {
+        } else if !self.catalog.loading && self.desktop_text.is_none() && !self.capture_requested {
             if ui.ctx().has_pending_images() || self.view.stats.pending_photos > 0 {
                 self.stable_frames = 0;
             } else {

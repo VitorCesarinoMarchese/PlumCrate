@@ -69,13 +69,19 @@ pub struct Jobs {
 }
 
 impl Jobs {
-    pub fn start(wake: impl Fn() + Send + 'static) -> std::io::Result<Self> {
+    pub fn start(
+        recovery_done: Option<mpsc::Receiver<()>>,
+        wake: impl Fn() + Send + 'static,
+    ) -> std::io::Result<Self> {
         let mailbox = Arc::new((Mutex::new(Mailbox::default()), Condvar::new()));
         let inbox = Arc::clone(&mailbox);
         let (sender, results) = mpsc::channel();
         std::thread::Builder::new()
             .name("catalog-reader".into())
             .spawn(move || {
+                if let Some(recovery_done) = recovery_done {
+                    let _ = recovery_done.recv();
+                }
                 loop {
                     let request = {
                         let (lock, ready) = &*inbox;
@@ -162,6 +168,36 @@ mod tests {
         assert_eq!(root, PathBuf::from("root-3"));
         assert_eq!(managed_root, PathBuf::from("managed-3"));
         assert!(mailbox.take().is_none());
+    }
+
+    #[test]
+    fn startup_scan_waits_for_recovery() {
+        use std::time::Duration;
+
+        let fixture = tempfile::tempdir().expect("fixture");
+        let root = fixture.path().join("Game");
+        let mods = root.join("Mods");
+        std::fs::create_dir_all(&mods).expect("Mods");
+        let (recovered, recovery_done) = mpsc::channel();
+        let (wake, woken) = mpsc::channel();
+        let jobs = Jobs::start(Some(recovery_done), move || {
+            let _ = wake.send(());
+        })
+        .expect("worker");
+        jobs.submit(Request::Scan {
+            generation: 1,
+            root,
+            managed_root: fixture.path().join("managed"),
+        });
+
+        assert_eq!(woken.recv_timeout(Duration::from_millis(50)), Err(mpsc::RecvTimeoutError::Timeout));
+        std::fs::write(mods.join("restored.package"), b"fixture").expect("restored mod");
+        recovered.send(()).expect("recovery completion");
+        woken.recv_timeout(Duration::from_secs(5)).expect("scan completion");
+        let Some(Completion::Scanned { result: Ok(scan), .. }) = jobs.drain().next() else {
+            panic!("successful scan");
+        };
+        assert_eq!(scan.mods.len(), 1);
     }
 
     #[test]
