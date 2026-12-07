@@ -107,7 +107,7 @@ pub enum Output {
     BrowserImported { token: u64, metadata: Box<storage::ModMetadata>, cleanup_warning: Option<String> },
 }
 pub enum Event {
-    Recovered(Result<Vec<String>, String>),
+    Recovered(Result<plumcrate_core::operation::RecoveryReport, String>),
     Running(Identity),
     Finished(Identity, Result<Output, String>),
 }
@@ -160,8 +160,7 @@ impl Mutations {
             .name("approved-management-fifo".into())
             .spawn(move || {
                 if let Some(managed) = recovery {
-                    let result = plumcrate_core::operation::recover_pending(&managed)
-                        .map(|issues| issues.into_iter().map(|i| i.message).collect())
+                    let result = plumcrate_core::operation::recover_pending_report(&managed)
                         .map_err(|e| format!("{}: {}", e.code.as_str(), e.message));
                     let _ = out.send(Event::Recovered(result));
                     wake();

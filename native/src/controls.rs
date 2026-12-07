@@ -800,18 +800,23 @@ impl Controls {
             match event {
                 Event::Recovered(result) => {
                     self.recovering = false;
-                    self.refresh = catalog.root.clone();
                     match result {
-                        Ok(issues) if !issues.is_empty() => {
-                            self.error = Some(format!(
-                                "Startup recovery requires attention: {}",
-                                issues.join("\n")
-                            ))
+                        Ok(report) => {
+                            if report.found_journals {
+                                self.refresh = catalog.root.clone();
+                            }
+                            if !report.issues.is_empty() {
+                                let issues = report.issues.into_iter().map(|issue| issue.message).collect::<Vec<_>>();
+                                self.error = Some(format!(
+                                    "Startup recovery requires attention: {}",
+                                    issues.join("\n")
+                                ));
+                            }
                         }
                         Err(error) => {
-                            self.error = Some(format!("Startup recovery failed: {error}"))
+                            self.refresh = catalog.root.clone();
+                            self.error = Some(format!("Startup recovery failed: {error}"));
                         }
-                        _ => {}
                     }
                 }
                 Event::Running(identity) => {
@@ -2388,11 +2393,14 @@ mod tests {
             "startup recovery must prevent blocking window shutdown"
         );
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut catalog = Catalog::default();
+        catalog.begin_scan(fixture.path().join("Game"));
         while controls.busy() {
-            controls.poll(&mut Catalog::default());
+            controls.poll(&mut catalog);
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
+        assert!(controls.refresh.is_none(), "empty recovery must not repeat the startup scan");
     }
     use super::*;
     fn frame(
@@ -2887,7 +2895,7 @@ mod tests {
         )
         .unwrap();
         let startup_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while controls.refresh.is_none() {
+        while controls.recovering {
             controls.poll(&mut catalog);
             assert!(std::time::Instant::now() < startup_deadline);
             std::thread::sleep(std::time::Duration::from_millis(2));
@@ -3015,7 +3023,7 @@ mod tests {
         )
         .unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while controls.refresh.is_none() {
+        while controls.recovering {
             controls.poll(&mut catalog);
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(2));
