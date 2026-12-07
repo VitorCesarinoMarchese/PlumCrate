@@ -45,7 +45,7 @@ pub fn acquire(root: &Path) -> Result<Guard, ManagerError> {
         _mutex: Some(mutex),
         _file: Some(file),
     };
-    let issues = recover_inner(root)?;
+    let RecoveryReport { issues, .. } = recover_inner(root)?;
     if !issues.is_empty() {
         return Err(ManagerError::new(
             ErrorCode::IoError,
@@ -435,30 +435,37 @@ fn rollback_journal(journal: &Journal) -> Result<Vec<IssueEvent>, ManagerError> 
     }
     Ok(issues)
 }
-fn recover_inner(root: &Path) -> Result<Vec<IssueEvent>, ManagerError> {
+#[derive(Default)]
+pub struct RecoveryReport {
+    pub found_journals: bool,
+    pub issues: Vec<IssueEvent>,
+}
+
+fn recover_inner(root: &Path) -> Result<RecoveryReport, ManagerError> {
     let directory = root.join("operations");
+    let mut report = RecoveryReport::default();
     if !fs_scope::exists(&directory) {
-        return Ok(vec![]);
+        return Ok(report);
     }
     fs_scope::ensure_no_symlink_parents(root, Path::new("operations/record"))?;
-    let mut issues = vec![];
     for entry in fs::read_dir(&directory).map_err(fs_scope::io_error)? {
         let path = entry.map_err(fs_scope::io_error)?.path();
         if path.extension().and_then(|p| p.to_str()) != Some("json") {
             continue;
         }
+        report.found_journals = true;
         if fs::symlink_metadata(&path)
             .map_err(fs_scope::io_error)?
             .file_type()
             .is_symlink()
         {
-            issues.push(issue("invalid", "Journal is a symlink".into()));
+            report.issues.push(issue("invalid", "Journal is a symlink".into()));
             continue;
         }
         let journal = match decode_journal(&path, root) {
             Ok(j) => j,
             Err(e) => {
-                issues.push(issue("invalid", e.message));
+                report.issues.push(issue("invalid", e.message));
                 continue;
             }
         };
@@ -466,13 +473,17 @@ fn recover_inner(root: &Path) -> Result<Vec<IssueEvent>, ManagerError> {
         if pending.is_empty() {
             fs::remove_file(path).map_err(fs_scope::io_error)?;
         } else {
-            issues.extend(pending);
+            report.issues.extend(pending);
         }
     }
-    Ok(issues)
+    Ok(report)
 }
-#[cfg(unix)]
 pub fn recover_pending(root: &Path) -> Result<Vec<IssueEvent>, ManagerError> {
+    recover_pending_report(root).map(|report| report.issues)
+}
+
+#[cfg(unix)]
+pub fn recover_pending_report(root: &Path) -> Result<RecoveryReport, ManagerError> {
     // Take the shared authority without triggering the mutation preflight twice.
     if DEPTH.with(|d| d.get() > 0) {
         return recover_inner(root);
@@ -517,8 +528,10 @@ mod tests {
         assert_eq!(fs::read(held_game.join("a.package")).unwrap(), b"content");
         fs::remove_file(&game).unwrap();
         fs::rename(&held_game, &game).unwrap();
-        let issues = recover_pending(&managed).unwrap();
-        assert!(issues.is_empty(), "{issues:?}");
+        let report = recover_pending_report(&managed).unwrap();
+        assert!(report.found_journals);
+        assert!(report.issues.is_empty(), "{:?}", report.issues);
+        assert!(!recover_pending_report(&managed).unwrap().found_journals);
         assert!(!fs_scope::exists(&game.join("a.package")));
         assert!(!fs_scope::exists(&published));
         assert_eq!(fs::read(staged.join("a.package")).unwrap(), b"content");
@@ -607,7 +620,7 @@ pub fn acquire(_root: &Path) -> Result<Guard, ManagerError> {
     ))
 }
 #[cfg(not(unix))]
-pub fn recover_pending(_root: &Path) -> Result<Vec<IssueEvent>, ManagerError> {
+pub fn recover_pending_report(_root: &Path) -> Result<RecoveryReport, ManagerError> {
     Err(ManagerError::new(
         ErrorCode::InternalError,
         "Filesystem recovery is unsupported on this platform",

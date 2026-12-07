@@ -231,18 +231,38 @@ fn mod_switch(ui: &mut egui::Ui, enabled: bool, name: &str) -> egui::Response {
 }
 
 pub fn setup(ctx: &egui::Context) {
+    setup_with_text_rendering(ctx, fastframe_text::detect());
+}
+
+pub fn setup_with_text_rendering(ctx: &egui::Context, rendering: fastframe_text::TextRendering) {
     egui_extras::install_image_loaders(ctx);
     fastframe_icons::install::<Icon>(ctx);
+    apply_text_rendering(ctx, rendering);
+    base_style(ctx);
+}
+
+pub fn apply_text_rendering(ctx: &egui::Context, rendering: fastframe_text::TextRendering) {
+    let id = egui::Id::new("desktop-text-rendering");
+    let previous = ctx.data_mut(|data| {
+        let previous = data.get_temp::<fastframe_text::TextRendering>(id);
+        data.insert_temp(id, rendering);
+        previous
+    });
+    if previous == Some(rendering) {
+        return;
+    }
+
     let mut fonts = fastframe_fonts::FontSetup::default().definitions();
-    let rendering = fastframe_text::detect();
     rendering.apply_to(&mut fonts);
     ctx.set_fonts(fonts);
-    base_style(ctx);
+    ctx.all_styles_mut(|style| rendering.apply_to_visuals(&mut style.visuals));
 }
 
 fn base_style(ctx: &egui::Context) {
     ctx.data_mut(|data| data.insert_temp(egui::Id::new(CUSTOM_CHROME), [None::<ChromeColors>; 2]));
-    let rendering = fastframe_text::detect();
+    let rendering = ctx.data(|data| {
+        data.get_temp::<fastframe_text::TextRendering>(egui::Id::new("desktop-text-rendering"))
+    }).unwrap_or_else(fastframe_text::TextRendering::platform_default);
     ctx.all_styles_mut(|style| {
         let colors = crate::settings::ThemeColors::base(style.visuals.dark_mode);
         let v = &mut style.visuals;
@@ -1870,6 +1890,31 @@ impl View {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn desktop_text_settings_survive_theme_changes() {
+        let ctx = egui::Context::default();
+        let default = fastframe_text::TextRendering::platform_default();
+        setup_with_text_rendering(&ctx, default);
+        let desktop = fastframe_text::TextRendering {
+            subpixel_positioning: !default.subpixel_positioning,
+            ..default
+        };
+        let before = ctx.style_of(egui::Theme::Light).visuals.panel_fill;
+
+        apply_text_rendering(&ctx, desktop);
+        let light = ctx.style_of(egui::Theme::Light);
+        assert_eq!(light.visuals.panel_fill, before);
+        assert_eq!(light.visuals.text_options.subpixel_binning, desktop.subpixel_positioning);
+
+        apply_settings_theme(&ctx, &crate::settings::Settings::default());
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            assert_eq!(
+                ctx.style_of(theme).visuals.text_options.subpixel_binning,
+                desktop.subpixel_positioning
+            );
+        }
+    }
+
     #[test]
     fn built_in_dark_surfaces_are_neutral_and_elevated() {
         let ctx = egui::Context::default();
