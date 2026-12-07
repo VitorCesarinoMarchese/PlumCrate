@@ -47,7 +47,7 @@ In **Folders**, select a loose package or script along with any companion files 
 
 ## Alpha release
 
-**v0.0.1-alpha.4** adds folder browsing so you can see individual mod files inside nested collections. Read the [release notes](docs/releases/v0.0.1-alpha.4.md) for download and upgrade instructions.
+**v0.0.1-alpha.5** opens the mod library faster on Linux. Read the [release notes](docs/releases/v0.0.1-alpha.5.md) for download and upgrade instructions.
 
 Linux is the current supported platform. Windows and macOS have not been verified. Download the AppImage from the [releases page](https://github.com/VitorCesarinoMarchese/PlumCrate/releases), or use the [build and run guide](docs/development.md#run-the-app).
 
