@@ -383,16 +383,16 @@ impl View {
                                 let mut row_ui = ui.new_child(
                                     egui::UiBuilder::new()
                                         .max_rect(inner_rect)
-                                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                                        .layout(egui::Layout::right_to_left(egui::Align::Center)),
                                 );
                                 row_ui.style_mut().interaction.selectable_labels = false;
                                 super::text_on_fill(&mut row_ui, fill);
                                 row_ui.spacing_mut().item_spacing.x = 8.0;
-                                row_ui.add(egui::Label::new(egui::RichText::new(if open { "▾" } else { "▸" }).size(17.0).color(ink)).selectable(false));
-                                row_ui.add(Icon::Folder.image(ink, 18.0));
-                                row_ui.add(egui::Label::new(egui::RichText::new(name.as_ref()).strong()).truncate().selectable(false));
-                                row_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.add(egui::Label::new(egui::RichText::new(summary).size(12.0).weak()).selectable(false));
+                                row_ui.add(egui::Label::new(egui::RichText::new(summary).size(12.0).weak()).selectable(false));
+                                row_ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                    ui.add(egui::Label::new(egui::RichText::new(if open { "▾" } else { "▸" }).size(17.0).color(ink)).selectable(false));
+                                    ui.add(Icon::Folder.image(ink, 18.0));
+                                    ui.add(egui::Label::new(egui::RichText::new(name.as_ref()).strong()).truncate().selectable(false));
                                 });
                                 let response = response.on_hover_text(path.display().to_string());
                                 response.widget_info(|| egui::WidgetInfo::labeled(

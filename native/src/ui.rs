@@ -90,20 +90,20 @@ pub(crate) fn chrome_colors(ui: &egui::Ui) -> ChromeColors {
             tab_active: if dark { Color32::from_rgb(104, 214, 82) } else { Color32::from_rgb(124, 230, 74) },
             tab_active_text: if dark { Color32::from_rgb(14, 34, 22) } else { Color32::from_rgb(14, 42, 74) },
             tab_inactive: if dark {
-                Color32::from_rgba_unmultiplied(120, 152, 212, 54)
+                Color32::from_rgba_unmultiplied(12, 24, 58, 128)
             } else {
-                Color32::from_rgba_unmultiplied(150, 192, 245, 78)
+                Color32::from_rgba_unmultiplied(12, 34, 82, 86)
             },
             tab_hover: if dark {
-                Color32::from_rgba_unmultiplied(145, 182, 242, 88)
+                Color32::from_rgba_unmultiplied(24, 46, 102, 168)
             } else {
-                Color32::from_rgba_unmultiplied(180, 216, 255, 115)
+                Color32::from_rgba_unmultiplied(16, 48, 114, 132)
             },
             tab_inactive_text: Color32::WHITE,
             header_pill: if dark {
                 Color32::from_rgb(35, 52, 92)
             } else {
-                Color32::from_rgb(246, 250, 255)
+                Color32::WHITE
             },
             header_pill_text: if dark {
                 Color32::from_rgb(236, 244, 255)
@@ -111,7 +111,7 @@ pub(crate) fn chrome_colors(ui: &egui::Ui) -> ChromeColors {
                 Color32::from_rgb(16, 56, 118)
             },
             header_pill_border: if dark {
-                Color32::from_rgb(76, 108, 168)
+                Color32::from_rgb(96, 130, 192)
             } else {
                 Color32::from_rgb(186, 212, 242)
             },
@@ -129,11 +129,11 @@ pub(crate) fn chrome_colors(ui: &egui::Ui) -> ChromeColors {
                 Color32::from_rgb(222, 236, 248)
             },
             preview_pattern: if dark {
-                Color32::from_rgba_unmultiplied(96, 132, 188, 34)
+                Color32::from_rgba_unmultiplied(96, 132, 188, 20)
             } else {
-                Color32::from_rgba_unmultiplied(142, 184, 224, 56)
+                Color32::from_rgba_unmultiplied(142, 184, 224, 38)
             },
-            primary: if dark { Color32::from_rgb(56, 126, 230) } else { Color32::from_rgb(22, 108, 216) },
+            primary: if dark { Color32::from_rgb(38, 106, 206) } else { Color32::from_rgb(22, 108, 216) },
             primary_text: Color32::WHITE,
             switch_on: if dark { Color32::from_rgb(84, 196, 84) } else { Color32::from_rgb(74, 172, 42) },
             switch_off: if dark { Color32::from_rgb(76, 92, 122) } else { Color32::from_rgb(166, 188, 206) },
@@ -253,7 +253,7 @@ fn base_style(ctx: &egui::Context) {
         v.override_text_color = Some(hex_color(&colors.text).unwrap());
         v.weak_text_color = Some(hex_color(&colors.muted_text).unwrap());
         v.selection.bg_fill = if v.dark_mode { Color32::from_rgb(36, 68, 56) } else { Color32::from_rgb(220, 242, 212) };
-        v.selection.stroke.color = if v.dark_mode { Color32::from_rgb(142, 230, 154) } else { Color32::from_rgb(28, 104, 24) };
+        v.selection.stroke.color = if v.dark_mode { Color32::from_rgb(142, 230, 154) } else { Color32::from_rgb(20, 82, 18) };
         v.hyperlink_color = hex_color(&colors.accent).unwrap();
         v.window_stroke.color = hex_color(&colors.border).unwrap();
         v.widgets.noninteractive.bg_stroke.color = v.window_stroke.color;
@@ -617,11 +617,11 @@ impl View {
                                 ui,
                                 Some(Icon::Settings),
                                 if narrow { "" } else { "Settings" },
-                                c.settings_page,
+                                "Settings",
+                                Some(c.settings_page),
                                 colors,
                             )
                             .on_hover_text("Settings");
-                            settings_btn.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), c.settings_page, "Settings"));
                             if settings_btn.clicked() {
                                 c.settings_page = !c.settings_page;
                             }
@@ -629,11 +629,11 @@ impl View {
                                 ui,
                                 Some(Icon::Trash),
                                 if compact_right { "" } else { "Trash" },
-                                false,
+                                "Trash",
+                                None,
                                 colors,
                             )
                             .on_hover_text("Trash");
-                            trash_btn.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "Trash"));
                             if trash_btn.clicked() {
                                 c.open_trash(catalog);
                             }
@@ -643,11 +643,11 @@ impl View {
                                 ui,
                                 Some(Icon::Folder),
                                 if compact_right { "" } else { "The Sims 4" },
-                                false,
+                                "The Sims 4",
+                                None,
                                 colors,
                             )
                             .on_hover_text(format!("Change game folder: {}", root.display()));
-                            folder_btn.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "The Sims 4"));
                             if folder_btn.clicked() {
                                 if let Some(c) = controls.as_deref_mut() { c.choose_game_folder(ui.ctx(), Some(root.clone())); }
                                 else { self.editing_root = true; self.root_input = root.display().to_string(); }
@@ -657,7 +657,7 @@ impl View {
                             c.app_updates.banner(ui);
                         }
                         if let Some(c) = controls.as_deref_mut() { c.activity_header(ui, catalog.loading, narrow || compact_right); }
-                        if sims_style::header_pill_button(ui, None, "Help", self.help_open, colors)
+                        if sims_style::header_pill_button(ui, None, "Help", "Help", Some(self.help_open), colors)
                             .on_hover_text("Tasks and keyboard shortcuts (F1)")
                             .clicked()
                         {
@@ -671,11 +671,11 @@ impl View {
                                 ui,
                                 Some(icon),
                                 if narrow || compact_right { "" } else { label },
-                                false,
+                                label,
+                                None,
                                 colors,
                             )
                             .on_hover_text(format!("Switch to {label} appearance"));
-                            theme_button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
                             self.stats.theme_button = Some(theme_button.rect);
                             if theme_button.clicked() {
                                 if let Some(c) = controls.as_deref_mut() {
@@ -856,7 +856,7 @@ impl View {
                         if let Some(c) = controls.as_deref_mut() { c.add_mods_button(ui, catalog); }
                         let refresh_style = sims_style::surface_pill_style(ui, false, colors);
                         if ui.add_enabled_ui(catalog.root.is_some() && !catalog.loading, |ui| {
-                            sims_style::glossy_pill_button(ui, Some(Icon::Refresh), "", 34.0, refresh_style)
+                            sims_style::glossy_pill_named(ui, Some(Icon::Refresh), "", "Rescan mods", 34.0, refresh_style)
                                 .on_hover_text("Rescan mods")
                         }).inner.clicked() {
                             scan_root = catalog.root.clone();
@@ -888,7 +888,7 @@ impl View {
                         };
                         let active = catalog.installation_filter == filter;
                         let style = sims_style::surface_pill_style(ui, active, colors);
-                        if sims_style::glossy_pill_button(ui, None, &label, 34.0, style)
+                        if sims_style::glossy_toggle_pill(ui, None, &label, None, active, 34.0, style)
                             .on_hover_text(filter.label())
                             .clicked()
                         {
@@ -903,10 +903,12 @@ impl View {
                     } else {
                         "Select"
                     };
-                    let select = sims_style::glossy_pill_button(
+                    let select = sims_style::glossy_toggle_pill(
                         ui,
                         None,
                         select_label,
+                        None,
+                        self.selecting,
                         34.0,
                         select_style,
                     );
@@ -922,18 +924,45 @@ impl View {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        let folders_style = sims_style::surface_pill_style(ui, self.layout == LibraryLayout::Folders, colors);
-                        let folders = sims_style::glossy_pill_button(ui, Some(Icon::Folder), "Folders", 34.0, folders_style).on_hover_text("Folder view");
-                        folders.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "Folders"));
+                        let folders_active = self.layout == LibraryLayout::Folders;
+                        let folders_style = sims_style::surface_pill_style(ui, folders_active, colors);
+                        let folders = sims_style::glossy_toggle_pill(
+                            ui,
+                            Some(Icon::Folder),
+                            "Folders",
+                            Some("Folders"),
+                            folders_active,
+                            34.0,
+                            folders_style,
+                        )
+                        .on_hover_text("Folder view");
                         if folders.clicked() { self.layout = LibraryLayout::Folders; }
-                        let list_style = sims_style::surface_pill_style(ui, self.layout == LibraryLayout::List, colors);
-                        let list = sims_style::glossy_pill_button(ui, Some(Icon::List), "", 34.0, list_style).on_hover_text("List view");
-                        list.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "List"));
+                        let list_active = self.layout == LibraryLayout::List;
+                        let list_style = sims_style::surface_pill_style(ui, list_active, colors);
+                        let list = sims_style::glossy_toggle_pill(
+                            ui,
+                            Some(Icon::List),
+                            "",
+                            Some("List"),
+                            list_active,
+                            34.0,
+                            list_style,
+                        )
+                        .on_hover_text("List view");
                         self.stats.list_switch = Some(list.rect);
                         if list.clicked() { self.layout = LibraryLayout::List; }
-                        let cards_style = sims_style::surface_pill_style(ui, self.layout == LibraryLayout::Cards, colors);
-                        let cards = sims_style::glossy_pill_button(ui, Some(Icon::Grid), "", 34.0, cards_style).on_hover_text("Card view");
-                        cards.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "Cards"));
+                        let cards_active = self.layout == LibraryLayout::Cards;
+                        let cards_style = sims_style::surface_pill_style(ui, cards_active, colors);
+                        let cards = sims_style::glossy_toggle_pill(
+                            ui,
+                            Some(Icon::Grid),
+                            "",
+                            Some("Cards"),
+                            cards_active,
+                            34.0,
+                            cards_style,
+                        )
+                        .on_hover_text("Card view");
                         if cards.clicked() { self.layout = LibraryLayout::Cards; }
                     });
                 });

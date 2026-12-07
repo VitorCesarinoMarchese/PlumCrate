@@ -32,35 +32,32 @@ pub fn show_width<T>(
             let colors = crate::ui::chrome_colors(ui);
             ui.allocate_ui_with_layout(
                 egui::vec2(modal_w, 28.0),
-                egui::Layout::left_to_right(egui::Align::Center),
+                egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
-                    ui.label(
-                        egui::RichText::new(title)
-                            .size(20.0)
-                            .strong()
-                            .color(ui.visuals().text_color()),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let close_style =
-                            crate::ui::sims_style::surface_pill_style(ui, false, colors);
-                        let close_btn = crate::ui::sims_style::glossy_pill_button(
-                            ui,
-                            Some(crate::ui::Icon::Clear),
-                            "",
-                            26.0,
-                            close_style,
-                        )
-                        .on_hover_text("Close");
-                        close_btn.widget_info(|| {
-                            egui::WidgetInfo::labeled(
-                                egui::WidgetType::Button,
-                                ui.is_enabled(),
-                                "Close dialog",
+                    let close_style =
+                        crate::ui::sims_style::surface_pill_style(ui, false, colors);
+                    let close_btn = crate::ui::sims_style::glossy_pill_named(
+                        ui,
+                        Some(crate::ui::Icon::Clear),
+                        "",
+                        "Close dialog",
+                        26.0,
+                        close_style,
+                    )
+                    .on_hover_text("Close");
+                    if close_btn.clicked() {
+                        ui.close();
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(title)
+                                    .size(20.0)
+                                    .strong()
+                                    .color(ui.visuals().text_color()),
                             )
-                        });
-                        if close_btn.clicked() {
-                            ui.close();
-                        }
+                            .truncate(),
+                        );
                     });
                 },
             );
@@ -149,4 +146,56 @@ pub fn text_field(ui: &mut Ui, label: &str, value: &mut String) -> Response {
             .background_color(fill)
             .margin(egui::vec2(10.0, 8.0)),
     ).labelled_by(label.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modal_keeps_close_button_inside_dialog_with_long_title_at_minimum_width() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        crate::ui::setup(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0));
+        let long_title =
+            "Very long modal title that should truncate without pushing the close button offscreen";
+        let mut output = None;
+        for _ in 0..3 {
+            let mut frame = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ui| {
+                    show(ui.ctx(), "long-title-test", long_title, |ui| {
+                        ui.label("Body");
+                        close(ui);
+                    });
+                },
+            );
+            frame.textures_delta.clear();
+            output = Some(frame);
+        }
+        let output = output.unwrap();
+        let tree = output
+            .platform_output
+            .accesskit_update
+            .expect("accesskit tree");
+        let close_node = tree
+            .nodes
+            .iter()
+            .find_map(|(_, node)| (node.label() == Some("Close dialog")).then_some(node))
+            .expect("Close dialog button must be exposed");
+        let bounds = close_node.bounds().expect("Close dialog bounds");
+        let modal = ctx
+            .read_response(egui::Id::new(("long-title-test", long_title)))
+            .expect("modal rect")
+            .rect;
+        assert!(
+            bounds.x1 <= f64::from(modal.right()) + 1.0
+                && bounds.x0 >= f64::from(modal.left()) - 1.0,
+            "Close dialog button must stay inside modal bounds: button={bounds:?}, modal={modal:?}"
+        );
+    }
 }

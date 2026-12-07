@@ -115,3 +115,56 @@ fn short_windows_keep_mod_names_visible_in_compact_rows() {
     let row = view.stats.first_row.expect("a mod remains reachable");
     assert!(row.height() <= 80.0, "short windows use compact rows rather than clipping card titles");
 }
+
+#[test]
+fn sims_pill_controls_expose_accessible_names_and_selected_states() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    ui::setup(&ctx);
+    let mut catalog = Catalog::default();
+    let generation = catalog.begin_scan("/fixture/game".into());
+    catalog.accept_scan(generation, Ok(vec![serde_json::from_value(serde_json::json!({
+        "key":"fixture", "name":"Fixture mod", "files":["a.package"], "mod_files":["a.package"],
+        "source":"external", "enabled":true, "group_path":[]
+    })).unwrap()]));
+    let mut view = View::default();
+    frame(&ctx, &mut view, &mut catalog, 1200.0);
+    let output = frame(&ctx, &mut view, &mut catalog, 1200.0);
+    let tree = output.platform_output.accesskit_update.expect("accesskit tree");
+    let has_label = |expected: &str| {
+        tree.nodes.iter().any(|(_, node)| node.label() == Some(expected))
+    };
+    for expected in ["Help", "Rescan mods", "All 1", "On 1", "Off 0", "Select", "Cards", "List", "Folders"] {
+        assert!(has_label(expected), "missing accessible button label {expected:?}");
+    }
+    let toggled = |expected: &str| {
+        tree.nodes
+            .iter()
+            .find_map(|(_, node)| (node.label() == Some(expected)).then(|| node.toggled()))
+            .flatten()
+    };
+    assert_eq!(toggled("All 1"), Some(egui::accesskit::Toggled::True));
+    assert_eq!(toggled("On 1"), Some(egui::accesskit::Toggled::False));
+    assert_eq!(toggled("Cards"), Some(egui::accesskit::Toggled::True));
+    assert_eq!(toggled("List"), Some(egui::accesskit::Toggled::False));
+
+    // Narrow layout icon-only header controls keep accessible labels and plain button semantics for actions.
+    frame(&ctx, &mut view, &mut catalog, 680.0);
+    let narrow = frame(&ctx, &mut view, &mut catalog, 680.0);
+    let narrow_tree = narrow.platform_output.accesskit_update.expect("narrow accesskit tree");
+    let theme_label = if ctx.theme() == egui::Theme::Dark { "Light" } else { "Dark" };
+    for expected in [theme_label, "The Sims 4", "Help", "Rescan mods", "Your mods", "Discover", "Updates"] {
+        assert!(
+            narrow_tree.nodes.iter().any(|(_, node)| node.label() == Some(expected)),
+            "missing narrow accessible button label {expected:?}"
+        );
+    }
+    for action in [theme_label, "The Sims 4", "Rescan mods"] {
+        let node = narrow_tree
+            .nodes
+            .iter()
+            .find_map(|(_, node)| (node.label() == Some(action)).then_some(node))
+            .unwrap();
+        assert_eq!(node.toggled(), None, "{action:?} must remain a plain action button, not a toggle");
+    }
+}

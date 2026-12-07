@@ -131,10 +131,11 @@ impl Controls {
         }
         let button = ui
             .add_enabled_ui(!self.review_open(), |ui| {
-                crate::ui::sims_style::glossy_pill_button(
+                crate::ui::sims_style::glossy_pill_named(
                     ui,
                     Some(crate::ui::Icon::Activity),
                     &label,
+                    "Activity",
                     32.0,
                     pill_style,
                 )
