@@ -1,6 +1,14 @@
 import {currentSectionIndex} from './guide-navigation.js';
 import {initializeNavigation} from './site-navigation.js';
 
+const contents = document.querySelector('.guide-contents details');
+const desktop = matchMedia('(min-width: 801px)');
+function setContentsLayout() {
+  contents.open = desktop.matches;
+}
+desktop.addEventListener('change', setContentsLayout);
+setContentsLayout();
+
 const sectionLinks = [...document.querySelectorAll('.guide-contents a')];
 const sections = sectionLinks.map(link => document.getElementById(link.hash.slice(1)));
 let scrollFrame = 0;
@@ -25,6 +33,7 @@ function scheduleCurrentSection() {
 }
 sectionLinks.forEach(link => link.addEventListener('click', event => {
   if (link.getAttribute('aria-disabled') === 'true') event.preventDefault();
+  else if (!desktop.matches) contents.open = false;
 }));
 addEventListener('scroll', scheduleCurrentSection, {passive: true});
 addEventListener('resize', scheduleCurrentSection);

@@ -54,7 +54,7 @@ test('the deployed artifact exposes complete, linked language pages without Java
         assert.ok(html.includes('src="/assets/'));
         assert.ok(html.includes('Navegação principal'));
         assert.doesNotMatch(html,/Your mods,<br>step by step|More time playing|Skip to content/);
-        assert.match(html,path.endsWith('/guide')?/Escolher a pasta do jogo/:/Gerencie seus mods/);
+        assert.match(html,path.endsWith('/guide')?/Escolher a pasta do jogo/:/Seus mods do The Sims 4/);
         if(path.endsWith('/guide')) assert.equal(data.about.url,origin+'/pt-br');
       }
     }
@@ -69,4 +69,28 @@ test('the deployed artifact exposes complete, linked language pages without Java
 test('the guide keeps its descriptive search title after JavaScript runs',async()=>{
   const script=await readFile(new URL('../public/guide.js',import.meta.url),'utf8');
   assert.doesNotMatch(script,/document\.title\s*=/);
+});
+
+test('both languages describe the current release and folder tools without JavaScript', async () => {
+  const outputDirectory = await mkdtemp(join(tmpdir(), 'plumcrate-release-site-'));
+  try {
+    const {buildSite} = await import('../build.mjs');
+    await buildSite({outputDirectory});
+    for (const [home, guide, startup, folders] of [
+      ['index.html', 'guide.html', /Faster library startup in alpha/, /Browse nested folders/],
+      ['pt-br.html', 'pt-br/guide.html', /A biblioteca abre mais rápido/, /Navegue pelas subpastas/],
+    ]) {
+      const homepage = await readFile(join(outputDirectory, home), 'utf8');
+      const instructions = await readFile(join(outputDirectory, guide), 'utf8');
+      assert.match(homepage, startup);
+      assert.match(homepage, /releases\/tag\/v0\.0\.1-alpha\.5/);
+      assert.match(instructions, folders);
+      assert.match(instructions, /Manage as one mod/);
+      assert.match(instructions, /Download in browser/);
+      assert.match(instructions, /<strong>Activity<\/strong>/);
+      assert.doesNotMatch(instructions, /bottom status|status na parte inferior/);
+    }
+  } finally {
+    await rm(outputDirectory, {recursive: true, force: true});
+  }
 });

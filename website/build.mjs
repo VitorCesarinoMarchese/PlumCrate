@@ -56,7 +56,12 @@ function renderPage(html, page, language) {
       if (name === 'og:title') setAttribute(node, 'content', page.title);
       if (name === 'og:url') setAttribute(node, 'content', origin + localizedPath);
       if (name === 'og:image:alt') setAttribute(node, 'content', 'Biblioteca do PlumCrate no Linux com capas e interruptores de mods');
-      if (node.tagName === 'img' && attribute(node, 'alt')) setAttribute(node, 'alt', 'Biblioteca real do PlumCrate no tema claro, com capas dos mods e interruptores');
+      if (node.tagName === 'img' && attribute(node, 'alt')) {
+        const altKey = attribute(node, 'data-alt-i18n');
+        if (altKey && !(altKey in page.copy)) throw new Error(`Missing Portuguese image description: ${altKey}`);
+        setAttribute(node, 'alt', altKey ? page.copy[altKey]
+          : 'Biblioteca real do PlumCrate no tema claro, com capas dos mods e interruptores');
+      }
     }
     if (node.tagName === 'html') setAttribute(node, 'lang', language);
     if (attribute(node, 'rel') === 'canonical') setAttribute(node, 'href', origin + localizedPath);

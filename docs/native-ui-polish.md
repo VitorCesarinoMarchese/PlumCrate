@@ -1,5 +1,7 @@
 # Native UI polish verification
 
+> Historical record from before the PlumCrate rename and Sims 4 menu redesign. Executable names (`ts4-mod-manager-native`) and layout details describe that earlier revision. See the [native app guide](native-app.md) and [native design system](native-design.md) for current behavior.
+
 The alpha UI fixes address the five priority areas from the full-app critique.
 
 | Area | Result |
