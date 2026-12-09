@@ -60,8 +60,7 @@ for(const [file,path] of [['index.html','/'],['guide.html','/guide']]){
       assert.equal(data.operatingSystem,'Linux');
       assert.equal(data.offers.price,'0');
       const heading=html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/)[1].replace(/<[^>]+>/g,' ');
-      assert.match(heading,/PlumCrate/);
-      assert.match(heading,/Linux/);
+      assert.match(heading,/Sims 4 mods/);
     }
   });
 }

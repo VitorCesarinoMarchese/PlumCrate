@@ -54,7 +54,7 @@ test('the deployed artifact exposes complete, linked language pages without Java
         assert.ok(html.includes('src="/assets/'));
         assert.ok(html.includes('Navegação principal'));
         assert.doesNotMatch(html,/Your mods,<br>step by step|More time playing|Skip to content/);
-        assert.match(html,path.endsWith('/guide')?/Escolher a pasta do jogo/:/Gerencie seus mods/);
+        assert.match(html,path.endsWith('/guide')?/Escolher a pasta do jogo/:/Seus mods do The Sims 4/);
         if(path.endsWith('/guide')) assert.equal(data.about.url,origin+'/pt-br');
       }
     }
@@ -77,7 +77,7 @@ test('both languages describe the current release and folder tools without JavaS
     const {buildSite} = await import('../build.mjs');
     await buildSite({outputDirectory});
     for (const [home, guide, startup, folders] of [
-      ['index.html', 'guide.html', /Faster library startup/, /Browse nested folders/],
+      ['index.html', 'guide.html', /Faster library startup in alpha/, /Browse nested folders/],
       ['pt-br.html', 'pt-br/guide.html', /A biblioteca abre mais rápido/, /Navegue pelas subpastas/],
     ]) {
       const homepage = await readFile(join(outputDirectory, home), 'utf8');

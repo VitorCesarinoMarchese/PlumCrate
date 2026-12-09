@@ -1,19 +1,76 @@
 import {initializeNavigation} from './site-navigation.js';
 
-const views=['gallery','home','night','guide','studio'];
-const params=new URLSearchParams(location.search);
-const language=document.documentElement.lang;
+const releases = 'https://github.com/VitorCesarinoMarchese/PlumCrate/releases';
+const portuguese = document.documentElement.lang === 'pt-BR';
 initializeNavigation();
-let currentView=views.includes(params.get('view'))?params.get('view'):'gallery';
-let release;
-function syncUrl(){if(params.has('view')||currentView!=='gallery')params.set('view',currentView);params.delete('lang');const query=params.size?`?${params}`:'';history.replaceState({},'',`${location.pathname}${query}${location.hash}`);const clean=new URLSearchParams(params);clean.set('clean','1');document.querySelector('#clean-link').href=`?${clean}`;initializeNavigation();}
-function renderRelease(){if(!release)return;const isPt=language==='pt-BR';const button=document.querySelector('.download');button.href=release.url;button.querySelector('span').textContent=release.available?(isPt?'Baixar para Linux':'Download for Linux'):(isPt?'Ver versões no GitHub':'View GitHub releases');document.querySelector('.release-status').textContent=release.available?`${release.version} · ${release.name}${release.prerelease?(isPt?' · Pré-lançamento':' · Prerelease'):''}`:release.error?(isPt?'Não foi possível consultar o GitHub. Veja as versões disponíveis no link acima.':'Could not check GitHub. Use the link above to browse available releases.'):(isPt?'Nenhum AppImage publicado ainda. Você pode compilar o código seguindo o guia no GitHub.':'No AppImage published yet. You can build from source using the GitHub guide.');}
-let screen='light';
-function updateAlt(){document.querySelector('#app-image').alt=language==='pt-BR'?(screen==='settings'?'Configurações reais do aplicativo com opções de aparência':`Biblioteca real do PlumCrate no tema ${screen==='dark'?'escuro':'claro'}, com capas dos mods e interruptores`):(screen==='settings'?'Real app settings with appearance controls':`Real PlumCrate ${screen} library with mod covers and on/off switches`);}
-function setScreen(value){screen=value;const img=document.querySelector('#app-image');const src=`/assets/${value==='settings'?'settings':'library-'+value}.webp`;img.src=src;document.querySelector('#image-link').href=src;img.classList.remove('image-swap');void img.offsetWidth;img.classList.add('image-swap');document.querySelectorAll('[data-screen]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.screen===value));updateAlt();}
-function setView(view){currentView=view;document.documentElement.dataset.view=view;document.querySelectorAll('[data-view-button]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.viewButton===view));setScreen(view==='night'?'dark':'light');syncUrl();}
-for(const [i,view] of views.entries()){const button=document.createElement('button');button.dataset.viewButton=view;button.textContent=`${i+1} ${view[0].toUpperCase()+view.slice(1)}`;button.addEventListener('click',()=>setView(view));document.querySelector('#variants').append(button);}
-document.querySelectorAll('[data-screen]').forEach(b=>b.addEventListener('click',()=>setScreen(b.dataset.screen)));
-if(params.get('previews')==='1'&&params.get('clean')!=='1')document.body.classList.remove('clean');
-setView(currentView);
-fetch('/api/release').then(async response=>{const data=await response.json();if(typeof data.available!=='boolean'||!data.url?.startsWith('https://github.com/VitorCesarinoMarchese/PlumCrate/releases'))throw new Error('Invalid release');release=data;renderRelease();}).catch(()=>{release={available:false,error:true,url:'https://github.com/VitorCesarinoMarchese/PlumCrate/releases'};renderRelease()});
+
+async function showRelease() {
+  const status = document.querySelector('.release-status');
+  try {
+    const response = await fetch('/api/release');
+    if (!response.ok) throw new Error('Release lookup failed');
+    const release = await response.json();
+    if (release.available === false) {
+      status.textContent = portuguese ? 'Nenhum AppImage publicado ainda.' : 'No AppImage published yet.';
+      return;
+    }
+    if (release.available !== true || typeof release.version !== 'string'
+        || !release.url?.startsWith(`${releases}/download/`)) {
+      throw new Error('Invalid release');
+    }
+
+    for (const link of document.querySelectorAll('[data-download]')) {
+      link.href = release.url;
+      link.querySelector('span').textContent = portuguese ? 'Baixar AppImage' : 'Download AppImage';
+    }
+    const prerelease = portuguese ? 'Pré-lançamento' : 'Early alpha';
+    status.textContent = `${release.version} · Linux x86-64${release.prerelease ? ` · ${prerelease}` : ''}`;
+  } catch {
+    status.textContent = portuguese
+      ? 'Não foi possível consultar o GitHub. Veja as versões no link.'
+      : 'Could not check GitHub. Browse releases using the link.';
+  }
+}
+
+const screens = {
+  light: {
+    asset: 'library-light',
+    crop: true,
+    alt: ['PlumCrate light library with mod covers and on/off switches', 'Biblioteca clara do PlumCrate, com capas dos mods e interruptores'],
+  },
+  dark: {
+    asset: 'library-dark',
+    crop: true,
+    alt: ['PlumCrate dark library with mod covers and on/off switches', 'Biblioteca escura do PlumCrate, com capas dos mods e interruptores'],
+  },
+  settings: {
+    asset: 'settings',
+    crop: false,
+    alt: ['PlumCrate settings with appearance controls', 'Configurações do PlumCrate com opções de aparência'],
+  },
+};
+const screenshotControls = document.querySelector('.screens');
+const image = document.querySelector('#app-image');
+const mobile = document.querySelector('#app-image-mobile');
+const link = document.querySelector('#image-link');
+const buttons = screenshotControls.querySelectorAll('button');
+for (const button of buttons) {
+  button.addEventListener('click', () => {
+    const screen = screens[button.dataset.screen];
+    const source = `/assets/${screen.asset}.webp`;
+    mobile.srcset = screen.crop ? `/assets/${screen.asset}-mobile.webp` : source;
+    mobile.width = screen.crop ? 565 : 1440;
+    mobile.height = screen.crop ? 350 : 1000;
+    link.classList.toggle('full-image', !screen.crop);
+    image.src = source;
+    image.alt = screen.alt[portuguese ? 1 : 0];
+    link.href = source;
+    for (const control of buttons) control.setAttribute('aria-pressed', String(control === button));
+  });
+}
+screenshotControls.hidden = false;
+showRelease();
+
+new IntersectionObserver(([entry]) => {
+  document.body.classList.toggle('hero-download-outside', entry.boundingClientRect.bottom < entry.rootBounds.top);
+}).observe(document.querySelector('.download'));

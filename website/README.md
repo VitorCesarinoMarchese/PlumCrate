@@ -1,4 +1,4 @@
-# Website previews
+# PlumCrate website
 
 Run the bilingual marketing website locally with Node.js 22 or later:
 
@@ -8,19 +8,19 @@ npm ci
 npm run dev
 ```
 
-Open <http://localhost:4173> for the selected Gallery website. Open <http://localhost:4173/?previews=1> to compare the original five options. The preview selector switches between Gallery, Home, Night, Guide, and Studio. EN and PT-BR switch all visitor copy. Screenshot tabs show the actual native app in light mode, dark mode, and Settings. Open clean preview hides the concept selector. Query parameters preserve the selected preview and language.
+Open <http://localhost:4173> to see the landing page. EN and PT-BR switch all visitor copy. Screenshot tabs show the actual native app in light mode, dark mode, and Settings.
 
 ## User guide
 
-The [player guide](https://plumcrate.vercel.app/guide) lives at `/guide` in English and `/pt-br/guide` in Brazilian Portuguese, locally and in production. Landing-page guide links preserve the selected language. It covers installation, game-folder selection, imports, library controls, optional CurseForge access, manual update checks, trash and settings. Desktop control labels remain English to match the current app. The top navigation stays visible while scrolling. Both pages expose the same static navigation, checked against `public/site-navigation.js`. The contents menu follows the reading position and shows the current section as a subdued, disabled link; other sections remain clickable.
+The [player guide](https://plumcrate.vercel.app/guide) lives at `/guide` in English and `/pt-br/guide` in Brazilian Portuguese, locally and in production. Landing-page guide links preserve the selected language. It covers installation, game-folder selection, imports, library controls, optional CurseForge access, manual update checks, trash and settings. Desktop control labels remain English to match the current app. The top navigation stays visible while scrolling. Both pages expose the same static navigation, checked against `public/site-navigation.js`. The contents disclosure starts closed on phones and follows the reading position. Other sections remain clickable.
 
 CurseForge sources were checked on 2026-10-20. The official support article describes a developer application reviewed by Overwolf; section 2.2 of the API terms restricts sharing or transferring keys. The guide links to that process without promising a general personal-key entitlement, and describes local configuration only for authorized access. It never collects keys. Local mod management remains usable without a key.
 
 Sources: [application instructions](https://support.curseforge.com/support/solutions/articles/9000208346-about-the-curseforge-api-and-how-to-apply-for-a-key), [API terms](https://support.curseforge.com/support/solutions/articles/9000207405-curse-forge-3rd-party-api-terms-and-conditions), and [EA game settings](https://help.ea.com/en/articles/the-sims/the-sims-4/how-to-install-mods-the-sims-4/).
 
-## Deploy the chosen preview to Vercel
+## Deploy to Vercel
 
-Gallery is live at <https://plumcrate.vercel.app>. The previous `ts4-mod-manager.vercel.app` host redirects permanently to the same path on the PlumCrate host. Its production default hides the preview selector. The Vercel project is `plumcrate` in `vitorcesarinomarcheses-projects`.
+The production site is hosted at <https://plumcrate.vercel.app>. The previous `ts4-mod-manager.vercel.app` host redirects permanently to the same path on the PlumCrate host. The Vercel project is `plumcrate` in `vitorcesarinomarcheses-projects`.
 
 From the `website` directory, deploy with your authenticated Vercel account:
 
@@ -39,7 +39,7 @@ Vercel references: [project configuration](https://vercel.com/docs/project-confi
 
 `/api/release` reads the 30 most recent public GitHub releases from `VitorCesarinoMarchese/PlumCrate`. It chooses the most recently published release containing a non-ARM, non-i686 AppImage. Published prereleases are eligible because the project is in alpha. Drafts, signatures, and download URLs outside the repository are excluded.
 
-When an AppImage exists, the main button points directly to its GitHub asset. The response is cached at Vercel for five minutes with a one-hour stale response allowance. GitHub rate limits or outages fall back to the releases page. When no AppImage exists, the site says so and links to releases. No token is required, and no CurseForge key is used by the website.
+When an AppImage exists, all homepage download buttons point directly to its GitHub asset. The response is cached at Vercel for five minutes with a one-hour stale response allowance. GitHub rate limits or outages fall back to the releases page. When no AppImage exists, the site says so and links to releases. No token is required, and no CurseForge key is used by the website.
 
 ## Verify changes
 
@@ -52,19 +52,19 @@ node --check public/app.js
 node --check api/release.js
 ```
 
-Navigation tests cover long sections, reverse scrolling, the initial section and the document end. Guide tests check the visitor destination, section anchors, task coverage, official API sources, and absence of key-collection inputs. The release selection tests cover empty releases, prereleases, draft exclusion, incompatible files, allowed download URLs, and publication ordering. `npm run verify` starts a temporary local server and checks all four pages at desktop and mobile widths, with and without JavaScript. It checks language switching, legacy language links, guide sections, titles, screenshots, and preview state. GitHub release responses are fixtures. Captures go to the ignored `.impeccable/review/google-seo` directory. Run the desktop app's checks from AGENTS.md before reporting repository work complete.
+Navigation tests cover long sections, reverse scrolling, the initial section and the document end. Guide tests check the visitor destination, section anchors, task coverage, official API sources, and absence of key-collection inputs. The release selection tests cover empty releases, prereleases, draft exclusion, incompatible files, allowed download URLs, and publication ordering. `npm run verify` starts a temporary local server and checks all four pages at desktop and mobile widths, with and without JavaScript. It checks language switching, legacy language links, guide sections, titles, responsive screenshots, and download states. GitHub release responses are fixtures. Captures go to the ignored `.impeccable/review/website-redesign` directory. Run the desktop app's checks from AGENTS.md before reporting repository work complete.
 
 ## Assets
 
 The three WebP screenshots come from `native/capture_readme.py` using the alpha.5 release build. They are actual app captures using an isolated demonstration library and real creator cover artwork. They do not represent a user's installed collection. The site discloses this beside the screenshots. [Original capture procedure and creator credits](../docs/images/README.md).
 
-Each screenshot has an Impeccable provenance sidecar. The plumbob is the existing `native/assets/plumbob.svg`. Manrope is self-hosted from Google Fonts under the included `public/assets/Manrope-LICENSE.txt` license. No visitor data or keys are stored by the site.
+Mobile library images crop those screenshots. The feature images include real captures of the folder, project details, and Trash verification fixtures. Each screenshot has a provenance sidecar. The plumbob is the existing `native/assets/plumbob.svg`. Manrope is self-hosted from Google Fonts under the included `public/assets/Manrope-LICENSE.txt` license. No visitor data or keys are stored by the site.
 
 ## Search discovery
 
-The English homepage and guide use `/` and `/guide`; Portuguese uses `/pt-br` and `/pt-br/guide`. Each page contains its full text, navigation, descriptive title, social metadata, JSON-LD, and its own canonical URL before JavaScript runs. Reciprocal `hreflang` links identify English, Brazilian Portuguese, and the default English page. Language controls are ordinary links. JavaScript preserves guide sections and preview choices across language navigation and forwards old `?lang=pt-BR` links to the Portuguese pages.
+The English homepage and guide use `/` and `/guide`; Portuguese uses `/pt-br` and `/pt-br/guide`. Each page contains its full text, navigation, descriptive title, social metadata, JSON-LD, and its own canonical URL before JavaScript runs. Reciprocal `hreflang` links identify English, Brazilian Portuguese, and the default English page. Language controls are ordinary links. JavaScript preserves guide sections across language navigation and forwards old `?lang=pt-BR` links to the Portuguese pages.
 
-`public/robots.txt` allows crawling and advertises `public/sitemap.xml`, which lists all four canonical pages. Preview query parameters share each language's canonical page. The repository README links to the public website and guide. Keep the repository's About website field set to `https://plumcrate.vercel.app/` so visitors and crawlers can follow it.
+`public/robots.txt` allows crawling and advertises `public/sitemap.xml`, which lists all four canonical pages. The repository README links to the public website and guide. Keep the repository's About website field set to `https://plumcrate.vercel.app/` so visitors and crawlers can follow it.
 
 These changes follow Google's guidance on [language-specific URLs](https://developers.google.com/search/docs/specialty/international/managing-multi-regional-sites), [crawlable links](https://developers.google.com/search/docs/crawling-indexing/links-crawlable), and [search discovery](https://developers.google.com/search/docs/fundamentals/seo-starter-guide). They do not guarantee indexing or ranking. Google says changes can take weeks or longer to affect results. Useful community references and links from relevant Linux and Sims resources remain ongoing work; do not manufacture links, reviews, or verification tokens.
 
