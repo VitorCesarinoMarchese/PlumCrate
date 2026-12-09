@@ -92,7 +92,7 @@ PlumCrate uses a Sims 4 main-menu visual language built in Rust with Fastframe a
 
 ### Header, primary actions, and tabs
 
-Blue gradients with subtle diagonal spotlight beams frame the top header bar (`#1848A8` to `#2474D6` in light mode; `#18254A` to `#233A72` in dark mode). Active destination tabs (`YOUR MODS`, `DISCOVER`, `UPDATES`) fill with Plumbob green (`#7CE64A` light / `#68D652` dark) and dark ink. Primary buttons (`+ Add mods`, `Search`, `Download in browser`) use solid blue fills with white text.
+Blue gradients with subtle diagonal spotlight beams frame the top header bar (`#1848A8` to `#2474D6` in light mode; `#18254A` to `#233A72` in dark mode). Active destination tabs (`YOUR MODS`, `DISCOVER`, `UPDATES`) fill with Plumbob green (`#7CE64A` light / `#68D652` dark) and dark ink. Primary buttons (`Add mods`, `Search`, `Download in browser`) use solid blue fills with white text.
 
 Active custom themes carry their six user-chosen roles (Buttons & links, Page background, Cards & menus, Main text, Secondary text, Outlines) into the top header, active tabs, primary actions, section banners, and switches. Text and switch knobs automatically adjust against each actual painted fill toward 4.5:1 contrast without discarding a valid custom background. Returning to **Built-in** restores the default palette.
 
@@ -118,11 +118,11 @@ Every view shares a full-width top header bar with 24-point horizontal padding (
 
 ### Library views
 
-Content uses 24-point panel margins. **Your mods** places `Rescan mods` and `+ Add mods` on the right of the title row, followed by manual `Check updates` (when linked mods exist), any update summary, the pill-rounded search bar (20-point radius, 48-point height, `Ctrl+F` hint, clear button), and the filter/action row: `All` / `On` / `Off` pills, `Select` (or `Select mods`), `Collections` selector, `New collection`, `Manage collection` (when active), and the `Cards` / `List` / `Folders` view switches on the right. Below 900 points wide, the collections toolbar wraps onto its own row.
+Content uses 24-point panel margins. **Your mods** places `Rescan mods` and `Add mods` on the right of the title row, followed by manual `Check updates` (when linked mods exist), any update summary, the pill-rounded search bar (20-point radius, 48-point height, `Ctrl+F` hint, clear button), and the filter/action row: `All` / `On` / `Off` pills, `Select` (or `Select mods`), `Collections` selector, `New collection`, `Manage collection` (when active), and the `Cards` / `List` / `Folders` view switches on the right. Below 900 points wide, the collections toolbar wraps onto its own row.
 
 - **Cards.** 16-point gap, 10-point corner radius, 140-point cover photo and 98-point text/footer area (shrinking to an 88-point photo area and 186-point total height when no visible mod has a saved preview). Columns compute as `max(1, floor((available_width + 16) / 236))`. Below 220 points of available height, cards temporarily display as compact list rows without altering the saved view preference.
-- **List rows.** 64-point height with 44-point cover thumbnails; below 64 points of available list height, rows shrink to 40 points with 32-point thumbnails so the On/Off switch stays visible.
-- **Folders.** Virtualized 48-point rows showing expandable real folders inside `Mods`, managed mod rows with switches and `Move to...`, and checkable loose files with a `Review as one mod` selection bar plus a `New folder` action.
+- **List rows.** 64-point height with 44-point cover thumbnails; below 64 points of available list height, rows shrink to 48 points with 40-point thumbnails so the On/Off switch stays visible.
+- **Folders.** Virtualized 48-point rows showing expandable real folders inside `Mods`, managed mod rows with switches and `Move to…`, and checkable loose files with a `Review as one mod` selection bar plus a `New folder` action.
 
 ### Popups, Activity, and toasts
 
@@ -130,7 +130,7 @@ Content uses 24-point panel margins. **Your mods** places `Rescan mods` and `+ A
 - **Review and confirmation dialogs.** Centered popups with 12-point corners, 24-point padding, scrollable bodies, and a pinned action row separated by a clean divider. `Cancel`, `Escape`, and backdrop clicks apply nothing. Destructive permanent Trash deletion highlights its irreversible state and disables confirmation until the acknowledgement checkbox is checked.
 - **Settings.** Occupies the central panel (up to 1120 points wide) with `Back to library`, `Discard changes`, and `Save changes` pinned above `Appearance`, `Folders`, `Connections`, `App updates`, and `Backup` tabs. Custom theme color editors sit beside a live scoped preview on wide windows and stack on narrow windows.
 - **Discover.** Collapsed `Filters` pill showing active filter count and sort, wrapped inline install/source disclosure, result range left and `Previous` / `Next` right, and a virtualized project card grid. Scrolling down hides the Discover toolbar (150 ms cubic-out collapse); scrolling up, entering the bottom quiet buffer (rendered toolbar height + 96 points), focusing search, expanding filters, or pressing `Ctrl+F` restores it while keeping the global top bar fixed.
-- **Activity and toasts.** Header `Activity` opens a nonmodal anchored popup showing running tasks first, then session operation history (up to 30 entries, never evicting undismissed errors). Bottom-right toasts appear at a 24-point inset (up to 360 points wide); routine notices expire after 5 seconds while deduplicated errors stay visible until dismissed. Modals suppress both Activity and toasts.
+- **Activity and toasts.** Header `Activity` opens a nonmodal anchored popup showing running tasks first, then session operation history (up to 30 entries; evicts routine or dismissed entries first, falling back to the oldest entry if all 30 are undismissed errors). Bottom-right toasts appear at a 24-point inset (up to 360 points wide); routine notices expire after 5 seconds while deduplicated errors stay visible until dismissed. Modals suppress both Activity and toasts.
 
 ## Elevation and shapes
 

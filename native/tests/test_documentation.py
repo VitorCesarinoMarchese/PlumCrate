@@ -6,19 +6,40 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def heading_slugs(text: str) -> set[str]:
+    slugs = set()
+    for match in re.finditer(r"^#{1,6}\s+(.+)$", text, re.MULTILINE):
+        slug = re.sub(r"[^\w\s-]", "", match.group(1).strip().lower())
+        slugs.add(re.sub(r"\s+", "-", slug))
+    return slugs
+
+
 class Documentation(unittest.TestCase):
     def test_current_documentation_links_resolve(self):
-        pages = [ROOT / "README.md", *(ROOT / "docs").glob("*.md")]
+        pages = [
+            ROOT / "README.md",
+            ROOT / "PRODUCT.md",
+            ROOT / "DESIGN.md",
+            *sorted((ROOT / "docs").rglob("*.md")),
+        ]
         for page in pages:
             with self.subTest(page=page.relative_to(ROOT)):
                 content = page.read_text()
+                base_dir = page.resolve().parent
                 targets = re.findall(r"!?\[[^\]]*\]\(([^)]+)\)", content)
                 targets += re.findall(r'<img\b[^>]*\bsrc="([^"]+)"', content)
                 for target in targets:
-                    if "://" in target or target.startswith("#"):
+                    if "://" in target:
                         continue
-                    path = target.split("#", 1)[0]
-                    self.assertTrue((page.parent / path).exists(), f"{page}: missing {target}")
+                    path_part, _, fragment = target.partition("#")
+                    dest = page.resolve() if not path_part else (base_dir / path_part).resolve()
+                    self.assertTrue(dest.exists(), f"{page}: missing {target}")
+                    if fragment and dest.suffix == ".md":
+                        self.assertIn(
+                            fragment,
+                            heading_slugs(dest.read_text()),
+                            f"{page}: missing anchor #{fragment} in {dest.relative_to(ROOT)}",
+                        )
 
     def test_developer_guides_live_in_docs(self):
         for name in ["README.md", "development.md", "native-app.md", "native-design.md"]:

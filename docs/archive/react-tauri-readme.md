@@ -9,11 +9,11 @@ The app focuses on local, inspectable, safe filesystem management: scan your Sim
 
 ## Native UI
 
-A Fastframe/egui interface is available alongside the existing app. Run `cargo run --manifest-path native/Cargo.toml --locked`. It supports local folder and ZIP imports, reviewed toggles, external migration, metadata edits, trash and restore, photo previews, and local settings transfer. See [native/README.md](native/README.md) for custom game paths, verification, and current limits.
+A Fastframe/egui interface is available alongside the existing app. Run `cargo run --manifest-path native/Cargo.toml --locked`. It supports local folder and ZIP imports, reviewed toggles, external migration, metadata edits, trash and restore, photo previews, and local settings transfer. See [docs/native-app.md](../native-app.md) for custom game paths, verification, and current limits.
 
 ## Current State
 
-Both interfaces use the same managed metadata and filesystem operations. The [completion report](docs/native-migration-report.md) records the seven delivered workstreams, test results, release measurements and remaining limits. The [decision trail](docs/native-migration-decisions.tsv) records the changes.
+Both interfaces use the same managed metadata and filesystem operations. The [completion report](../native-migration-report.md) records the seven delivered workstreams, test results, release measurements and remaining limits. The [decision trail](../native-migration-decisions.tsv) records the changes.
 
 ## Core Principles
 
