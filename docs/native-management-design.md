@@ -1,68 +1,62 @@
 # Native management design
 
-The existing Rust core remains the authority for filesystem and provider operations. The Fastframe UI uses the `core/` library through its public functions and serialized results. Managed metadata stays version 1, with its existing fields and storage location.
+The Rust domain crate in `core/` is the authority for filesystem safety, ownership, and CurseForge provider rules. The Fastframe desktop app in `native/` calls `core/` directly through public Rust functions and serialized results. Managed metadata remains version 1 in each mod's `meta.json`.
 
-## Chosen structure
+## Module ownership
 
-Two independent designs were grounded in the current source and repository history. Design A proposed separate per-instance ownership files and an operation engine. Design B proposed one version-2 sidecar containing every instance and operation-specific recovery records. Both required exact link verification, a shared writer lock, bounded import, original preservation and a separate native mutation queue.
-
-Use A's per-instance files. They isolate updates and let the ambiguous version-1 sidecar remain untouched. Use B's preserved source holdings for cross-filesystem transfers. Keep the existing operation functions instead of adding a broad `Manager` forwarding interface. Core modules own validation, locking and recovery; UI adapters own review and asynchronous job state.
+Per-instance ownership sidecars isolate each game installation while keeping legacy version-1 sidecars readable. Preserved source holdings protect cross-filesystem transfers so an original file is never discarded before verification completes. Core modules own validation, locking, and recovery; native controllers own review state and asynchronous queues.
 
 | Boundary | Owner |
 | --- | --- |
-| Safe components, relative paths, parent containment and atomic writes | `fs_scope` |
-| Version-1 metadata and complete staged folder import | `managed_storage` |
-| Per-instance link records and legacy sidecar decoding | `link_ownership` |
-| Shared mutation lock, durable operation records and recovery | `operation` |
-| Bounded ZIP extraction | `archive_import` |
-| Verified link creation and removal | `toggle` |
-| External copy, preserved originals and managed link replacement | `external_migration` |
-| Managed-only trash and every historical restore layout | `lifecycle` |
-| Read generations, approved FIFO jobs and UI result identity | Native controller and worker |
+| Safe components, relative paths, containment, and atomic writes | `core::fs_scope` |
+| Version-1 metadata and staged folder import | `core::managed_storage` |
+| Per-instance link records, placement projection, and legacy sidecars | `core::link_ownership` |
+| Game folder creation and per-game managed mod moves | `core::game_folders` |
+| Shared mutation lock, durable operation journals, and startup recovery | `core::operation` |
+| Bounded ZIP extraction | `core::archive_import` |
+| Verified symlink creation and removal | `core::toggle` |
+| External migration, preserved originals, and single-mod grouping | `core::external_migration` |
+| Managed-only trash, historical restore layouts, and reviewed permanent deletion | `core::lifecycle` |
+| Collections persistence (`collections.json`) and stale-write lock | `native::controls::collections` |
+| Read generations, approved FIFO mutations, and UI result identity | Native controller and worker |
 
-## Ownership and compatibility
+## Ownership, placement, and compatibility
 
-A managed ID is one safe component, including older non-UUID IDs. Manifest entries are nonempty relative paths without parent traversal. Metadata must agree with its containing bundle ID. Descendant symlink directories cannot authorize writes outside a selected root. A dangling leaf still exists for ownership and collision checks.
+A managed ID is a single safe path component (including older non-UUID IDs). Manifest entries in `meta.json` are nonempty relative paths without parent traversal, and metadata must match its containing bundle ID. Symlinked ancestor directories cannot authorize writes outside a selected root; dangling leaf symlinks still count for ownership and collision checks.
 
-New ownership records live under `mods/<mod-id>/links/<instance-key>.json`. Instance keys derive from canonical game Mods roots. Each record binds its bundle, instance and exact live-to-managed file mapping. Disable verifies the actual symlink target before removal. Replacement files or foreign symlinks remain untouched and produce an issue. Removing one instance's record cannot affect another instance.
+Per-instance ownership records live under `mods/<mod-id>/links/<instance-key>.json`, keyed by the canonical game `Mods` path. Each record binds its bundle, instance, exact live-to-managed file mappings, and per-game folder placement (original paths, game root, or a named subfolder). Moving a managed mod updates placement and owned symlinks for the selected game without altering `ModMetadata.files` or other game installations. Disabling verifies the actual symlink target before unlinking; replacement files or foreign symlinks stay untouched and raise an issue.
 
-Read both legacy `modId` and migration-written `mod_id`. Validate version and ID. Legacy records have no instance identity, so unresolved claims remain on disk. Compatibility tests must construct genuine legacy state without a newer instance record masking the reader.
+Legacy `modId` and `mod_id` sidecars remain readable as original placement until an instance moves or updates its record.
 
-New trash accepts valid managed bundles only. It does not infer ownership from a filename prefix or shared folder. Restore still reads normal managed bundles, legacy external wrappers, mixed `metadata/` wrappers and single files. Every destination is checked before any move. Mixed restores include their managed metadata.
+Trash accepts valid managed bundles only and never infers ownership from filename prefixes or shared directories. Restore handles normal managed bundles, legacy external wrappers, mixed `metadata/` wrappers, and single files, validating every destination before moving. Permanent deletion (`TrashDeletion`) applies only to reviewed app-managed mods already in Trash: before unlinking, core revalidates app ownership and verifies that the reviewed trash contents have not changed. Unmanaged files and unrelated system trash are never touched.
 
 ## Recovery and writes
 
-App processes serialize writes through one core lock. Nested operation helpers share that authority rather than acquiring conflicting locks. Multi-step operations record their intended paths and phases before side effects. Recovery verifies ownership and current disk state before continuing or rolling back. Changed or ambiguous user paths remain intact with an actionable issue.
+All filesystem mutations serialize under one shared core writer lock (`ts4-mod-manager-writer-`). Nested helpers share that lock rather than re-acquiring it. Multi-step operations (including toggles, migrations, folder moves, trash, and restore) journal intended paths and phases before performing side effects.
 
-Folder imports publish a complete staged bundle. ZIP preflight rejects duplicate normalized paths, links, special files, escaping paths and occupied files. Contents stream with limits of 100,000 entries, 2 GiB per entry and 8 GiB expanded total. RAR/7z remains unsupported until extraction can enforce equivalent checks.
+- **Folder and ZIP imports.** Folder imports publish a complete staged bundle. ZIP preflight rejects duplicate normalized paths, symlinks, special files, escaping paths, and occupied targets, streaming with limits of 100,000 entries, 2 GiB per entry, and 8 GiB total. RAR and 7z stay unsupported until extraction enforces the same bounds.
+- **External migration.** Migration preserves each original file or symlink before placing a managed symlink. Symlinks pointing outside the root act as read-only copy sources. Rollback restores preserved originals only to unoccupied paths.
+- **Game folder moves.** Creating a folder validates a single directory name beneath a real parent in `Mods`. Moving a managed mod rechecks ownership, collisions, duplicate paths, and `.ts4script` depth (root or one directory beneath `Mods`) under the lock before updating placement and owned links in one transaction.
+- **Cross-device transfers.** Cross-filesystem trash and restore verify copied contents before retiring the source into a recovery holding so no transfer can discard the only original or overwrite a newly created user file.
+- **Atomic writes and recovery.** Metadata, ownership sidecars, collections, and recovery records use atomic replacement. Core startup recovery runs before further mutations, preserving ambiguous or changed user paths with an actionable issue.
 
-Migration preserves each original file or symlink object before installing a managed link. Outside symlink targets are read-only sources. Failure restores preserved originals only to unoccupied paths. Cross-device trash and restore verify copied contents before retiring the original location into a recovery holding. No transfer may permanently discard the only original or overwrite a new user file.
+## Native queue and UI contracts
 
-Metadata, ownership and recovery records use atomic replacement. Failed unlink cannot report success or discard ownership bookkeeping. Core recovery must run before further mutations; native startup also reports outstanding recovery issues.
+The catalog scanner can coalesce overlapping reads, while approved filesystem mutations execute on a dedicated FIFO worker carrying operation ID, game root, and entry identity. Closing the window waits for approved jobs to finish. Stale scans, source lookups, and metadata replies cannot overwrite another game instance's catalog or selection.
 
-## Native behavior
-
-The scan mailbox can coalesce reads. Approved mutations use a separate FIFO and carry operation ID, game root and entry identity. Window close cannot silently drop approved jobs. Progress and final issues remain associated with the operation even after navigation. Stale scans, lookups and metadata results cannot replace another instance's catalog or selected mod.
-
-Enable/disable shows its paths and warnings before approval. Migration reviews the exact external file set. Trash and source attachment require explicit confirmation. Candidates contain real provider data; weak confidence remains visible. The existing photos, `No Preview` fallback and requests without a Referer remain part of the UI contract.
-
-After writes, refreshed scan data supplies enabled state and file membership. Metadata edits cannot overwrite these facts.
+- **Direct vs. reviewed actions.** Managed mod On/Off toggles apply directly on click under core locking, ownership checks, and journaling, reporting failures in header Activity and error toasts. Imports, external migrations, `Manage as one mod`, folder creation, folder moves, renames, source attachments, trash, restore, and permanent trash deletion all keep explicit review dialogs.
+- **Truth from scans.** After any mutation, a fresh scan supplies enabled state, effective folder paths, and file membership. Metadata edits cannot overwrite scan facts.
+- **Source and preview safety.** Source candidates come strictly from real CurseForge API results, weak matches display warnings, broken candidate/detail images hide, broken card images fall back to `No Preview`, and preview requests omit `Referer`.
 
 ## Settings and release
 
-Native settings persist locally with restricted permissions and atomic writes. CLI overrides apply to the launch without silently replacing saved preferences. Transfer is explicit local JSON:
+Settings persist locally to `~/.config/ts4-mod-manager/settings.json` with atomic replacement and `0600` Unix permissions. CLI overrides apply only to the current launch. Explicit JSON export/import uses version 1:
 
 ```text
 {version: 1, theme: "light" | "dark" | "system", gameRoots: string[],
  selectedRoot?: string, curseforgeApiKey?: string}
 ```
 
-Normal export omits the key. Including it requires an explicit choice. Import validates and previews settings before confirmation. Custom native themes use a separate JSON export; version-1 settings transfer does not include their colors. Keys never enter mod metadata, operation records, logs or diagnostics.
+Standard exports omit `curseforgeApiKey` and custom theme arrays (custom themes have their own JSON copy/import controls). Importing validates and previews settings before staging them into the Settings draft. API keys never enter `meta.json`, operation journals, logs, or diagnostics.
 
-The Linux archive includes the executable, desktop entry, icon and dependency license inventory. Its verifier extracts and runs the packaged executable against temporary fixtures. CI covers native tests, clippy, release fixture checks and packaging alongside existing validation.
-
-## Verification status
-
-The contract is implemented and the combined tree was validated on 2026-10-09. Core ownership, lifecycle and recovery suites pass, including cross-device wrapper restore and injected rollback failures. The extracted Linux executable passes the production controller's temporary management workflows. The [completion report](native-migration-report.md) records test counts, current release measurements and remaining limits. Historical temporary baselines lost between sessions remain disclosed in the decision trail.
-
-Physical touchpad, multiple-monitor and screen-reader checks need the relevant hardware/session. Fixture timings and compilation success cannot substitute for them.
+Release archives include the executable, `.desktop` file, icon, and dependency licenses. See [process-crash verification](process-crash-verification.md) for the twelve SIGKILL recovery scenarios and [development guide](development.md#validate-changes) for current validation commands.
