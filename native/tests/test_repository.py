@@ -26,6 +26,26 @@ class NativeRepository(unittest.TestCase):
         self.assertLess(workflow.index(fetch), workflow.index("unittest discover"))
         self.assertIn("runs-on: ubuntu-24.04", workflow)
 
+    def test_ci_parallelizes_jobs_caches_rust_and_cancels_stale_pr_runs(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertIn("concurrency:", workflow)
+        self.assertIn("cancel-in-progress:", workflow)
+        self.assertIn("Swatinem/rust-cache@v2", workflow)
+        for job_name in ("  core-tests:", "  native-tests:", "  clippy:", "  release:"):
+            self.assertIn(job_name, workflow)
+        self.assertNotIn("needs:", workflow)
+        for required_step in (
+            "cargo test --manifest-path core/Cargo.toml --locked",
+            "cargo clippy --manifest-path native/Cargo.toml --locked --all-targets -- -D warnings",
+            "cargo build --manifest-path native/Cargo.toml --release --locked",
+            "python3 native/verify_abi.py --binary native/target/release/plumcrate",
+            "python3 native/verify.py --binary native/target/release/plumcrate",
+            "native/target/release/plumcrate --verify-workflows",
+            "python3 native/verify_package.py --binary native/target/release/plumcrate",
+            "python3 native/package.py --binary native/target/release/plumcrate",
+        ):
+            self.assertIn(required_step, workflow)
+
     def test_benchmark_has_no_retired_launcher_option(self):
         help_text = subprocess.check_output([
             "python3", str(ROOT / "native/benchmark.py"), "--help",
