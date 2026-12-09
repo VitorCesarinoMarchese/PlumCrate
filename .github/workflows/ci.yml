@@ -5,8 +5,50 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  native:
+  core-tests:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core -> target
+      - name: Core regression tests
+        run: cargo test --manifest-path core/Cargo.toml --locked
+
+  native-tests:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      RUSTFLAGS: -C link-arg=-fuse-ld=mold
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@nextest
+      - name: Install native Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libgl1-mesa-dev mold
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native -> target
+      - name: Fetch locked dependency graph for offline audit
+        run: cargo fetch --manifest-path native/Cargo.toml --locked
+      - name: Native regression tests
+        run: cargo nextest run --manifest-path native/Cargo.toml --locked --no-fail-fast
+      - name: Repository and benchmark regression
+        run: python3 -m unittest discover -s native/tests -p 'test_*.py'
+
+  clippy:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -16,17 +58,27 @@ jobs:
       - name: Install native Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
-      - name: Fetch locked dependency graph for offline audit
-        run: cargo fetch --manifest-path native/Cargo.toml --locked
-      - name: Core regression tests
-        run: cargo test --manifest-path core/Cargo.toml --locked
-      - name: Native regression tests
-        run: cargo test --manifest-path native/Cargo.toml --locked
-      - name: Repository and benchmark regression
-        run: python3 -m unittest discover -s native/tests -p 'test_*.py'
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native -> target
       - name: Native clippy
         run: cargo clippy --manifest-path native/Cargo.toml --locked --all-targets -- -D warnings
+
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install native Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native -> target
+      - name: Fetch locked dependency graph for offline packaging
+        run: cargo fetch --manifest-path native/Cargo.toml --locked
       - name: Build release
         run: cargo build --manifest-path native/Cargo.toml --release --locked
       - name: Verify Linux release ABI
