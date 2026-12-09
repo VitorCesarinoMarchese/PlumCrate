@@ -29,6 +29,45 @@ class Documentation(unittest.TestCase):
         self.assertNotIn("cargo test", readme)
         self.assertIn("docs/", readme)
 
+    def test_docs_index_and_current_guides_stay_up_to_date(self):
+        index = (ROOT / "docs/README.md").read_text()
+        for guide in [
+            "native-app.md",
+            "development.md",
+            "app-updates.md",
+            "appimage.md",
+            "browser-downloads.md",
+            "mod-updates.md",
+            "project-details.md",
+            "native-management-design.md",
+            "process-crash-verification.md",
+            "native-design.md",
+            "images/README.md",
+        ]:
+            self.assertIn(f"({guide})", index, f"docs/README.md should link {guide}")
+        current = [
+            ROOT / "README.md",
+            ROOT / "DESIGN.md",
+            ROOT / "docs/native-app.md",
+            ROOT / "docs/development.md",
+            ROOT / "docs/native-design.md",
+            ROOT / "docs/native-management-design.md",
+        ]
+        stale = [
+            "blue rail",
+            "240-point rail",
+            "240-point blue navigation rail",
+            "navigation-library-light.png",
+            ".impeccable/",
+        ]
+        for page in current:
+            content = page.read_text()
+            for phrase in stale:
+                self.assertNotIn(phrase, content, f"{page.relative_to(ROOT)} still mentions {phrase!r}")
+        readme = (ROOT / "README.md").read_text()
+        for term in ["Collections", "Folders", "Discover", "Updates", "Trash"]:
+            self.assertIn(term, readme, f"README.md should describe {term}")
+
 
 if __name__ == "__main__":
     unittest.main()
