@@ -56,7 +56,7 @@ Navigation tests cover long sections, reverse scrolling, the initial section and
 
 ## Assets
 
-The three WebP screenshots come from `docs/images/library-light.png`, `library-dark.png`, and `settings.png`. They are actual app captures using an isolated demonstration library and real creator cover artwork. They do not represent a user's installed collection. The site discloses this beside the screenshots. [Original capture procedure and creator credits](../docs/images/README.md).
+The three WebP screenshots come from `native/capture_readme.py` using the alpha.5 release build. They are actual app captures using an isolated demonstration library and real creator cover artwork. They do not represent a user's installed collection. The site discloses this beside the screenshots. [Original capture procedure and creator credits](../docs/images/README.md).
 
 Each screenshot has an Impeccable provenance sidecar. The plumbob is the existing `native/assets/plumbob.svg`. Manrope is self-hosted from Google Fonts under the included `public/assets/Manrope-LICENSE.txt` license. No visitor data or keys are stored by the site.
 

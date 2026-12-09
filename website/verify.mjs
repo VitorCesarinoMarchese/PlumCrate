@@ -32,7 +32,10 @@ try {
         assert.equal(await page.locator('.languages a').count(), 2);
         assert.equal(await page.locator('.languages [aria-current="true"]').getAttribute('data-lang'), language);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${path} overflows at ${width}px`);
-        assert.equal(await page.locator('main img').first().evaluate(image => image.complete && image.naturalWidth > 0), true, `${path} image`);
+        const screenshot = page.locator('main img').first();
+        await screenshot.scrollIntoViewIfNeeded();
+        await screenshot.evaluate(image => image.decode());
+        assert.ok(await screenshot.evaluate(image => image.naturalWidth > 0), `${path} image`);
         const alternate = language === 'en' ? 'pt-BR' : 'en';
         await page.locator(`.languages a[data-lang="${alternate}"]`).click();
         assert.equal(await page.locator('html').getAttribute('lang'), alternate);

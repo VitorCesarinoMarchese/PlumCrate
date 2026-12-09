@@ -11,6 +11,11 @@ colors:
   green: "#dfeccb"
   focus: "#2e5710"
   rail: "#0863b9"
+  gallery-ground: "#eaf2f8"
+  gallery-blue: "#155abb"
+  gallery-green: "#d9f1bf"
+  gallery-hero-light: "#edf5fc"
+  gallery-hero-blue: "#dcecfb"
   dark-ink: "#f4f8fb"
   dark-muted: "#bed0df"
   dark-ground: "#122c49"
@@ -36,11 +41,14 @@ typography:
   label:
     fontFamily: "Manrope, sans-serif"
     fontSize: "12px"
+  release-heading:
+    fontSize: "clamp(23px, 2.6vw, 32px)"
 rounded:
   control: "6px"
-  button: "9px"
+  button: "100px"
   screenshot: "12px"
   section: "16px"
+  gallery-hero: "24px"
 components:
   button-primary:
     backgroundColor: "{colors.blue}"
@@ -75,9 +83,9 @@ Each preview adjusts display size to its composition. Home uses `clamp(48px, 6.5
 
 ## Layout
 
-The shared page sequence is introduction and real app screenshot, capabilities, getting started, questions, and release links. Headers and default heroes have a 1440px maximum width with 6% horizontal padding; sections use a 1280px maximum and 95px vertical padding. Questions narrow to 960px. At 1000px spacing compresses. At 720px the hero and section grids stack, padding drops, navigation shortens, and the footer wraps.
+The shared page sequence is introduction and real app screenshot, an alpha.5 release link, capabilities, getting started, questions, and release links. Headers and default heroes have a 1440px maximum width with 6% horizontal padding; sections use a 1280px maximum and 95px vertical padding. Questions narrow to 960px. At 1000px spacing compresses. At 720px the hero and section grids stack, padding drops, navigation shortens, and the footer wraps.
 
-- Gallery places introductory copy beside a larger screenshot in a 0.76fr/1.24fr grid.
+- Gallery places introductory copy beside a larger screenshot in a 0.76fr/1.24fr grid on a pale blue gradient. Its stronger blue action color and brighter green selection echo the desktop menu.
 - Home centers the introduction above a screenshot up to 1080px wide.
 - Night divides introductory text into two columns above a dark screenshot up to 1040px wide, then stacks on mobile.
 - Guide adds a sticky 225px blue index, reducing it to 185px below 1000px. At 720px it becomes ordinary top navigation.
@@ -91,7 +99,7 @@ Sections rely on background changes and thin dividers. The linked screenshot alo
 
 ## Shapes
 
-Rounded controls, action buttons and screenshot frames use the frontmatter radii. The white getting-started section uses the section radius on desktop, becoming square on mobile and in Guide. Numbered setup steps use small circular green counters. Preserve the original authored plumbob rather than replacing it with a generated symbol.
+Action buttons and screenshot selectors use pill shapes. Language links and screenshot frames use their frontmatter radii. The white getting-started section uses the section radius on desktop, becoming square on mobile and in Guide. Numbered setup steps use small circular green counters. Preserve the original authored plumbob rather than replacing it with a generated symbol.
 
 ## Components
 
